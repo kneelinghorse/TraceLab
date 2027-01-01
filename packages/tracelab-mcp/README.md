@@ -274,6 +274,33 @@ selected via the `action` parameter.
 | `tracelab_evidence` | `capture`, `note`, `list`, `search`, `promote`, `get` | Capture sourced findings and working notes, reuse them across sessions, and promote a session to a report or document. |
 | `tracelab_home` | `snapshot`, `favorites`, `activity`, `activity_summary` | Caller-scoped home and recent-activity reads (human credential required). |
 
+### Reading a document
+
+`tracelab_document` `get_content` returns the document's stored text with
+nothing repeated. A long document comes in parts, counted in characters:
+
+| Parameter | Meaning |
+| --- | --- |
+| `document_id` | Required. |
+| `offset` | Where the returned text starts. Default 0. |
+| `limit` | The most characters to return. Default 40,000, at most 200,000. |
+| `include_metadata` | Adds the document's name, type, word count and passage count. Default true. |
+
+The answer's `pagination` holds `offset`, `limit`, `total_characters`,
+`next_offset` and `has_more`. To read on, pass `next_offset` as the next
+`offset`; it is null when the text has ended. Parts join into the stored text
+exactly, so nothing repeats and nothing is skipped. A document with no extracted
+text answers with an empty `content` and a `note` that says so.
+
+A character here is one Unicode code point, as the API counts them. A part
+never ends inside an emoji, but it can end between a letter and an accent that
+is stored as its own code point; joined, the parts are still the exact text.
+Both numbers are whole numbers, and `offset` is refused above 2^53 − 1.
+
+Before 3.0.0 this action joined the document's passages, which overlap, and
+paged with `page` and `page_size`. Those two arguments are now refused for this
+action, with a message naming `offset` and `limit`.
+
 
 The Sprint 52 additions below first shipped in **1.2.0**. These sections record
 release history; subsequent changes are called out below and in the changelog.

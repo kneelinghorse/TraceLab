@@ -1149,11 +1149,16 @@ describe('T41.7 — cluster dispatch (per-cluster smoke)', () => {
 
   it('tracelab_document routes action="get_content" to handleGetDocumentContent', async () => {
     // get_content with include_metadata=false skips the document fetch and
-    // only requests chunks.
+    // only requests the stored text. What it returns is in document-content.test.ts.
     mockFetch.mockResolvedValueOnce(
       okJson({
-        data: [],
-        pagination: { page: 1, page_size: 20, total: 0, pages: 0 },
+        id: '00000000-0000-0000-0000-000000000001',
+        name: 'notes.md',
+        content: 'Stored text.',
+        links: [],
+        total_characters: 12,
+        offset: 0,
+        next_offset: null,
       })
     );
     const { handleTracelabDocument } = (await import('./index.js')) as unknown as {
@@ -1165,7 +1170,9 @@ describe('T41.7 — cluster dispatch (per-cluster smoke)', () => {
       include_metadata: false,
     });
     expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(String(mockFetch.mock.calls[0][0])).toContain('/documents/00000000-0000-0000-0000-000000000001/content?');
     expect(res.content[0].text).toContain('document_id');
+    expect(res.content[0].text).toContain('Stored text.');
   });
 
   it('tracelab_mission routes action="list" to handleListMissions', async () => {

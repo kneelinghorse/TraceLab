@@ -41,6 +41,7 @@ import { z } from 'zod/v3';
 import {
   TraceLabClient,
   TraceLabAPIError,
+  type DocumentContentResponse,
   type TraceLabConfig,
 } from './api-client.js';
 import { CredentialStore, type StoredCredential } from './auth/credential-store.js';
@@ -348,7 +349,7 @@ export const TOOLS: Tool[] = [
   {
     name: 'tracelab_document',
     description:
-      'Document upload + retrieval. Actions: list (project_id, processed, search, page, page_size), upload (new doc through ingestion pipeline; supports PDF, DOCX, PPTX, CSV, XLSX, MD, TXT, JSON, XML, YAML), get_content (paginated full text assembled from chunks), process (run the ingestion pipeline for an uploaded document: parse, redact, chunk, embed). Required: action="upload" needs name, content (base64), content_type, project_id; action="get_content"/"process" needs document_id.',
+      'Document upload + retrieval. Actions: list (project_id, processed, search, page, page_size), upload (new doc through ingestion pipeline; supports PDF, DOCX, PPTX, CSV, XLSX, MD, TXT, JSON, XML, YAML), get_content (the stored text of a document, returned once; a long document comes in parts: offset, limit), process (run the ingestion pipeline for an uploaded document: parse, redact, chunk, embed). Required: action="upload" needs name, content (base64), content_type, project_id; action="get_content"/"process" needs document_id.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -357,7 +358,7 @@ export const TOOLS: Tool[] = [
         action: {
           type: 'string',
           enum: ['upload', 'get_content', 'list', 'process'],
-          description: 'Document action. list: browse scoped documents. upload: ingest a new document. get_content: read full text with pagination.',
+          description: 'Document action. list: browse scoped documents. upload: ingest a new document. get_content: read the stored text, in parts for a long document.',
         },
         document_id: {
           type: 'string',
@@ -399,14 +400,26 @@ export const TOOLS: Tool[] = [
         },
         page: {
           type: 'number',
-          description: 'For action="list"/"get_content": page number for large documents (1-indexed, default: 1). Response includes has_more flag and next_page hint.',
+          description: 'For action="list": page number (1-indexed, default: 1). Not for get_content, which reads by offset and limit.',
           minimum: 1,
         },
         page_size: {
           type: 'number',
-          description: 'For action="list"/"get_content": items per page (1-100, default: 20). Reduce for very long documents to stay within context limits.',
+          description: 'For action="list": items per page (1-100, default: 20). Not for get_content, which reads by offset and limit.',
           minimum: 1,
           maximum: 100,
+        },
+        offset: {
+          type: 'integer',
+          description: 'For action="get_content": where the returned text starts, in characters of the document\'s text (default: 0). To continue a long document, pass the next_offset of the previous answer.',
+          minimum: 0,
+          maximum: Number.MAX_SAFE_INTEGER,
+        },
+        limit: {
+          type: 'integer',
+          description: 'For action="get_content": the most characters to return (1-200000, default: 40000). The answer says whether there is more (has_more) and where it starts (next_offset).',
+          minimum: 1,
+          maximum: 200000,
         },
         include_metadata: {
           type: 'boolean',
@@ -910,11 +923,30 @@ const UploadDocumentInput = z.object({
   description: z.string().optional(),
 });
 
+/** The most characters get_content returns when the caller names no limit. */
+const DOCUMENT_CONTENT_DEFAULT_LIMIT = 40_000;
+const DOCUMENT_CONTENT_MAX_LIMIT = 200_000;
+
+// Until 3.0.0 get_content paged by passages with `page` and `page_size`. Unknown
+// arguments are dropped silently, so a caller still paging that way would be sent the
+// first part every time. The two are therefore named here and refused, with the
+// replacement in the message.
+const DOCUMENT_CONTENT_OLD_PAGING =
+  'get_content no longer pages by passages. Use offset and limit, both in characters: ' +
+  'start at offset 0 and pass each answer\'s next_offset to read on.';
 const GetDocumentContentInput = z.object({
   document_id: z.string().uuid(),
-  page: z.number().min(1).optional().default(1),
-  page_size: z.number().min(1).max(100).optional().default(20),
+  offset: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional().default(0),
+  limit: z
+    .number()
+    .int()
+    .min(1)
+    .max(DOCUMENT_CONTENT_MAX_LIMIT)
+    .optional()
+    .default(DOCUMENT_CONTENT_DEFAULT_LIMIT),
   include_metadata: z.boolean().optional().default(true),
+  page: z.never({ invalid_type_error: DOCUMENT_CONTENT_OLD_PAGING }).optional(),
+  page_size: z.never({ invalid_type_error: DOCUMENT_CONTENT_OLD_PAGING }).optional(),
 });
 
 // Mission input schemas
@@ -1796,41 +1828,40 @@ async function handleGetDocumentContent(args: unknown) {
     };
   }
 
-  // Fetch chunks with pagination
-  const chunksResponse = await client.getDocumentChunks(
-    input.document_id,
-    input.page,
-    input.page_size
+  // The stored text, read once. The passages of a document overlap, so joining them
+  // repeats text where two meet and loses whatever no passage holds.
+  const text = windowOfText(
+    await client.getDocumentContent(input.document_id, input.offset, input.limit),
+    input.offset,
+    input.limit
   );
-
-  // Assemble content from chunks
-  const content = chunksResponse.data
-    .sort((a, b) => a.chunk_index - b.chunk_index)
-    .map((chunk) => chunk.content)
-    .join('\n\n');
 
   const response: Record<string, unknown> = {
     document_id: input.document_id,
     url: canonicalLink('document', input.document_id),
-    content,
+    content: text.content ?? '',
     pagination: {
-      page: chunksResponse.pagination.page,
-      page_size: chunksResponse.pagination.page_size,
-      total_chunks: chunksResponse.pagination.total,
-      total_pages: chunksResponse.pagination.pages,
-      has_more: chunksResponse.pagination.page < chunksResponse.pagination.pages,
+      offset: text.offset,
+      limit: input.limit,
+      total_characters: text.total_characters,
+      next_offset: text.next_offset,
+      has_more: text.next_offset !== null,
     },
   };
+
+  if (text.content === null) {
+    response.note = 'This document has no extracted text.';
+  }
 
   if (documentMeta) {
     response.metadata = documentMeta;
   }
 
-  // Provide continuation hint for large documents
-  if (chunksResponse.pagination.page < chunksResponse.pagination.pages) {
+  // Say how to read on, for a document longer than one answer
+  if (text.next_offset !== null) {
     response.continuation = {
-      message: `Document has more content. Call get_document_content with page=${chunksResponse.pagination.page + 1} to continue.`,
-      next_page: chunksResponse.pagination.page + 1,
+      message: `Document has more content. Call tracelab_document(action="get_content") with offset=${text.next_offset} to continue.`,
+      next_offset: text.next_offset,
     };
   }
 
@@ -1841,6 +1872,46 @@ async function handleGetDocumentContent(args: unknown) {
         text: JSON.stringify(response, null, 2),
       },
     ],
+  };
+}
+
+/**
+ * One window of a document's text, with where it sits and where the next one starts.
+ *
+ * The API cuts the window and counts the characters, as Python counts them. An API from
+ * before it could do that ignores offset and limit and returns the whole text with no
+ * counts; the window is then cut here, by code point so the numbers mean the same.
+ */
+function windowOfText(
+  answer: DocumentContentResponse,
+  offset: number,
+  limit: number
+): { content: string | null; offset: number; total_characters: number; next_offset: number | null } {
+  if (typeof answer.total_characters === 'number') {
+    const start = answer.offset ?? offset;
+    const next = answer.next_offset ?? null;
+    // A reader follows next_offset. One that does not move forward would have it read the
+    // same part for ever, so such an answer is refused instead of passed on.
+    if (next !== null && !(Number.isSafeInteger(next) && next > start)) {
+      throw new Error(
+        `The API answered with a next_offset of ${next} for a part that starts at ${start}. ` +
+          'It has to be a whole number after the start, so the document cannot be read on from this answer.'
+      );
+    }
+    return {
+      content: answer.content,
+      offset: start,
+      total_characters: answer.total_characters,
+      next_offset: next,
+    };
+  }
+  const characters = Array.from(answer.content ?? '');
+  const end = Math.min(characters.length, offset + limit);
+  return {
+    content: answer.content === null ? null : characters.slice(offset, end).join(''),
+    offset,
+    total_characters: characters.length,
+    next_offset: end < characters.length ? end : null,
   };
 }
 
@@ -2815,8 +2886,9 @@ async function main() {
               type: 'text',
               text:
                 `Tool "${name}" was renamed in T41.7 (sprint-41). ` +
-                `Use ${migrated.tool}(action="${migrated.action}", ...) ` +
-                `with the same parameters. See packages/tracelab-mcp/CHANGELOG ` +
+                `Use ${migrated.tool}(action="${migrated.action}", ...). ` +
+                `Its arguments may have changed since: the tool's own description lists them. ` +
+                `See packages/tracelab-mcp/CHANGELOG ` +
                 `or rbook/contracts/mission-authoring-contract.md for the ` +
                 `full legacy → cluster mapping.`,
             },
