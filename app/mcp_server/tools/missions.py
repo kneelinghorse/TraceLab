@@ -834,7 +834,10 @@ def register_mission_tools(server: Server) -> None:
     async def list_tools() -> list[Tool]:
         return MISSION_TOOLS
 
-    @server.call_tool()
+    # validate_input=False: the handlers do their own checking and answer with their
+    # own guidance. The SDK's schema check would answer first with a different error,
+    # and would refuse the validation_failed status the service accepts.
+    @server.call_tool(validate_input=False)
     async def call_tool(name: str, arguments: dict[str, Any]) -> list[TextContent]:
         handler = TOOL_HANDLERS.get(name)
         if handler is None:

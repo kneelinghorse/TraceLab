@@ -1,0 +1,155 @@
+{
+  "mission": "S69-PATCH-API",
+  "date": "2027-01-01",
+  "baseline": "ddf3de16",
+  "scope": [
+    "raise the backend pins that had known advisories, remove one unused library, pin the Python MCP library, lift two caps",
+    "constraints.txt: every resolved Python version, used by the image build and CI",
+    "a dependency watch: scripts/dependency_watch.py, .github/workflows/dependency-watch.yml, .github/dependency-audit-exceptions.json",
+    "keep the unused in-repo Python MCP server answering as before"
+  ],
+  "how_measured": {
+    "clean_resolution": "docker run --platform linux/amd64 python:3.11-slim (Python 3.11.18), pip install '.[dev,test]', pip freeze",
+    "audit": "pip-audit 2.10.1, --no-deps --disable-pip -r <frozen file>, PyPI advisory service",
+    "published_fix": "scripts/dependency_watch.py with live lookups: for each advisory the tool leaves without a fix, the newest release from the package registry and the advisory records the OSV database applies to the installed version and to that release, cross-checked against the range the advisory really has"
+  },
+  "before": {
+    "packages_resolved": 114,
+    "audit_entries": 161,
+    "distinct_advisories": 99,
+    "distinct_advisories_with_a_fixed_release": 96,
+    "packages_affected": 10,
+    "note": "96, not the 95 first counted from the tool's own fix lists: one advisory that the tool listed without a fix no longer applies to the newest release"
+  },
+  "after": {
+    "pins_in_constraints_txt": 119,
+    "audit_entries": 4,
+    "distinct_advisories": 3,
+    "distinct_advisories_with_a_fixed_release": 0,
+    "packages_affected": 3,
+    "resolved_versions_changed": 11,
+    "packages_removed": 1,
+    "packages_added": 6,
+    "regenerated_identically": "scripts/update_constraints.sh, run again after its last edit, produced a byte-identical file; with a container that writes nothing it exits 1 and leaves the existing file untouched"
+  },
+  "assumption_checked": "The plan assumed the old upload-parser pin held the Python MCP library at 1.6.0. Confirmed from PyPI metadata: library releases from 1.7.0 on require the upload parser at 0.0.9 or later.",
+  "red_tests": {
+    "python_mcp_protocol": "3 of 5 new tests failed on the new library before the fix (the library refused the call before the handler ran); 5 of 5 pass after",
+    "dependency_watch": "40 tests failed at import before the script existed and passed after. After each of the two independent reviews the tests were written first for the corrected rule and failed against the script as it stood; 135 of 135 pass now"
+  },
+  "validation": {
+    "backend_suite": {
+      "passed": 3369,
+      "skipped": 4,
+      "deselected": 12,
+      "command": "python scripts/run_pytest.py --timeout-seconds 2100 --grace-seconds 20 -- --ignore=tests/integration <12 quarantine deselects>",
+      "environment": "macOS, Python 3.11.16, installed with -c constraints.txt (pytest 9.2.0, pytest-benchmark 5.3.1, pydantic 2.14.4)",
+      "note": "run on the final tree, after both rounds of review fixes. 140 more than the 3,229 on the baseline: the 140 tests this mission adds (135 for the watch, 5 for the Python MCP server)"
+    },
+    "integration_suite": {
+      "passed": 172,
+      "skipped": 3,
+      "command": "pytest tests/integration -v",
+      "environment": "same environment; PostgreSQL 15 in testcontainers",
+      "note": "run before the review fixes, which changed no file this suite loads"
+    },
+    "throughput_benchmark_unchanged": "tests/performance/test_concurrent_queries.py passed on pytest 9.2.0 with pytest-benchmark 5.3.1, so the pytest cap is removed",
+    "ruff_changed_python": "ruff 0.8.0 check on the four changed Python files: passed, run again after each round of review fixes",
+    "foundational_refs": "passed",
+    "credential_scan": "passed",
+    "receipt_email_scan": "passed",
+    "diff_check": "passed"
+  },
+  "pinned_is_what_runs": {
+    "image": "docker build --platform linux/amd64 from a clean export of the staged tree; inside the image, scripts/dependency_watch.py installed --subset: every installed package is pinned at the installed version; the removed library and pytest are absent",
+    "ci_equivalent": "clean python:3.11-slim container, pip install -e '.[dev,test]' -c constraints.txt, then scripts/dependency_watch.py installed: the installed set equals the 119 pins exactly",
+    "note": "both checks ran before the review fixes. Those changed the watch script, its tests, the constraints script, a Dockerfile comment and the notes; the pins and the Dockerfile's install lines are byte-identical"
+  },
+  "python_mcp_server_before_and_after": {
+    "method": "newline-delimited JSON-RPC over stdio to python -m app.mcp_server.server, no MCP client library in between, fresh SQLite database; old code on library 1.6.0 against new code on 1.30.0; 31 exchanges, 23 of them tool calls",
+    "identical_after_normalising_ids_and_times": 26,
+    "tool_calls_that_differ": "1 of 23, and only in a pydantic documentation URL inside an error text (2.13 becomes 2.14)",
+    "other_differences": [
+      "initialize reports the library's own version number, 1.6.0 then 1.30.0",
+      "a request with an unknown method: the old server gave no reply and then stopped serving; the new one returns a JSON-RPC error and keeps answering (three exchanges)"
+    ],
+    "without_the_fix": "7 of 23 tool calls answered differently, and a status the service accepts was refused"
+  },
+  "local_stack": {
+    "how": "isolated compose project built from the new image, started as production starts it (alembic upgrade head, then uvicorn), PostgreSQL 15 and Qdrant 1.7.3, API bound to 127.0.0.1, the example credentials from .env.example, no provider keys",
+    "checks_passed": "22 of 22",
+    "checks": [
+      "health 200; migrations ran to 059",
+      "sign-in with a wrong password refused, 401; with the right one, 200; the issued token accepted",
+      "five forged tokens refused, 401 each: signed with another secret, unsigned with alg none, claims changed under the old signature, signed with an empty secret, not a token",
+      "no credentials refused, 401",
+      "an API key created, 201, and accepted, 200; an unknown key refused, 401; a project created with the key",
+      "a PDF uploaded by multipart, 200, stored byte for byte; processed, 200: extracted, chunked and persisted succeeded; the sentence written into the PDF is in the extracted text",
+      "a text file with a non-ASCII name uploaded and processed the same way",
+      "the server-rendered admin page rendered, 200"
+    ],
+    "not_exercised_locally": "embedding and vector search: the stack has no provider key, so processing reported that stage as skipped. Production's proof covers it.",
+    "note": "the image was built before the review fixes, which changed no file the running service loads"
+  },
+  "rollback_rehearsal": {
+    "how": "same database and uploads volume; backend switched to an image built from the baseline commit, then back",
+    "on_the_previous_image": "6 of 6: a token and a key issued by the new image still accepted, wrong password refused, fresh sign-in works",
+    "back_on_the_new_image": "6 of 6: a token issued by the previous image still accepted, the key accepted, fresh sign-in works",
+    "schema": "this change has no migration, so a rollback needs no database step"
+  },
+  "watch_first_reading": {
+    "python": "green: no advisory with a published fix; three advisories with no fixed release are printed",
+    "npm_root": "green",
+    "npm_other_lockfiles": "red in three folders, every advisory there having a published fix: 31 in the frontend's, 57 in the MCP package's, as planned until S69-PATCH-WEB and S69-PATCH-MCP, and 34 in an unused Sprint 2 service found by listing tracked lockfiles, which the plan had not counted",
+    "how": "the saved tool reports of 2027-01-01 judged by the final script with live lookups",
+    "both_reviews_inputs": "seven real inputs from the two reviews give the right colour: six red, and one advisory whose named fix was never published is listed without failing"
+  },
+  "decisions": [
+    675,
+    677,
+    678,
+    680
+  ],
+  "production": "not yet: recorded after the pull request is merged and deployed",
+  "independent_review": {
+    "how": "two separate agents, one after the other, read the change before commit, each told to break it and report only what it ran",
+    "first_pass": {
+      "blocking": "the first fix rule took the audit tools' word, so an advisory could be printed as having no fixed release and leave the watch green although a fixed release was published. Shown with three real records: a fix lost when the Python tool folds two records of one advisory together; a record that ends at a last-affected version and never names a fix; and the same shape on the npm side",
+      "fixed": [
+        "the fix rule asks the registry and the advisory database; the three inputs are red",
+        "a package reported as malicious fails although it has no fixed release",
+        "a record that never names the package, and a database that does not list the advisory for the installed version, count as unknown and stay red",
+        "lookups retry dropped connections, busy servers and unreadable bodies, and do not retry a plain refusal",
+        "an exception matches only the advisory id printed first, so it cannot cover a second advisory through a shared alias; the covered finding is printed in full",
+        "an exception may run at most 90 days, may not end before it starts and may not be dated in the future",
+        "the constraints script builds the whole file before replacing the old one and sorts the same way in any locale",
+        "one advisory reported twice with the fix on only one copy is tested in both orders",
+        "the installed-packages check explains itself on a platform the pins were not resolved for"
+      ]
+    },
+    "second_pass": {
+      "blocking": "the rewritten rule believed the advisory database when it said the newest release was affected. The database files some advisories as open-ended and keeps the true upper end in a field its own query ignores. Shown with a real npm audit: green, while the tool's own report printed a range ending five major versions earlier",
+      "fixed": [
+        "the database's answer is cross-checked against that stored end and against the range npm prints; the input is red",
+        "an affected stretch that ends before the newest release counts as a fix",
+        "a fixed version counts only if it is above the installed one and the registry really offers it, so an advisory that names a never-published fix is listed and does not fail",
+        "an exception names an npm package exactly",
+        "an exception for an advisory with no fix is reported as not needed",
+        "a Python audit that lists no packages or gives a package no version, and an npm report whose total disagrees with its list, are red",
+        "the notes and the script say that a dated exception can cover a malware report"
+      ],
+      "reported_sound": "lookup failures of every kind it tried ended red; of 130 real advisory-and-package pairs judged unfixable, all but the cases above matched the records and every published version; the workflow's own failure paths end red"
+    },
+    "after_the_second_pass": "no third review was run. The version-ordering code added for the cross-check was compared with the reference libraries on real registry data, with no disagreement: packaging 26.4 on 2,998 Python version strings (every adjacent pair in its order, plus 200,000 random pairs), and the semver 7.8.5 that npm ships on 14,831 versions and 36,341 range memberships over 109 real ranges",
+    "not_fixed_here": "pip, setuptools and wheel come with the base image and are neither pinned nor audited; the Dockerfile comment and the notes say so, and it is carried as follow-up #509",
+    "known_limits": [
+      "the rule is only as complete as the advisory data: a fix that neither the database's ranges, its stored end nor npm's range reflects is not seen",
+      "npm's report gives no installed version, so npm advisories are judged against the newest release only"
+    ]
+  },
+  "decisions_note": "680 is the watch's rule; it replaces 679, which replaced 676, after the two reviews",
+  "follow_ups": [
+    508,
+    509
+  ]
+}

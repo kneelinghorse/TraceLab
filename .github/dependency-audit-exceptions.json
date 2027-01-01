@@ -1,0 +1,4 @@
+{
+  "about": "Advisories the dependency watch leaves in place for now. Each entry names one advisory in one package in one scope (python, or npm:<lockfile folder>), with a reason and a re-check date. The watch turns red the day after recheck_by. See scripts/dependency_watch.py.",
+  "exceptions": []
+}

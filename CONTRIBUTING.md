@@ -9,9 +9,11 @@ For development tools and tests outside the API container, use Python 3.11:
 ```bash
 python3.11 -m venv .venv
 source .venv/bin/activate
-pip install -e '.[dev,test]'
+pip install -e '.[dev,test]' -c constraints.txt
 pytest -m unit -v
 ```
+
+`constraints.txt` pins every Python package the project installs, and the image, CI and the weekly dependency audit all use it. After changing a dependency in `pyproject.toml`, run `scripts/update_constraints.sh` (it needs Docker) and commit the regenerated file with your change.
 
 Integration tests need Docker for real PostgreSQL containers:
 

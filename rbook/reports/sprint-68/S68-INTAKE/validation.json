@@ -108,6 +108,17 @@
     ]
   },
   "release": {
-    "state": "prepared; PR CI, deployment and npm registry release not yet verified"
+    "state": "released: PR #442 merged on 2026-11-01 as f2a87fe8, and @aquex/tracelab-mcp 2.2.1 is the registry's latest version",
+    "original_claim": "prepared; PR CI, deployment and npm registry release not yet verified",
+    "corrected_at_sprint_close": {
+      "date": "2027-01-01",
+      "session": "PS-2027-01-01-002",
+      "reason": "The receipt was written before the merge and the publish, and was not updated after them.",
+      "checked_at_close": [
+        "gh pr view 442: MERGED 2026-11-01T02:44:54Z, merge commit f2a87fe8",
+        "npm view @aquex/tracelab-mcp version: 2.2.1"
+      ],
+      "not_rechecked_at_close": "The deploy checks and the registry-install stdio smoke are recorded in mission S68-INTAKE's completion notes; they were not run again."
+    }
   }
 }

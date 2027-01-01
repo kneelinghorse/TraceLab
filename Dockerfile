@@ -8,9 +8,12 @@ RUN apt-get update && apt-get install -y \
     postgresql-client \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy pyproject.toml and install production Python dependencies
-COPY pyproject.toml .
-RUN pip install --no-cache-dir .
+# Install production Python dependencies at the versions constraints.txt pins.
+# That file is what the dependency watch audits, so every package this project asks
+# for is installed at an audited version. pip, setuptools and wheel come with the
+# base image; they are not pinned here and the watch does not audit them.
+COPY pyproject.toml constraints.txt ./
+RUN pip install --no-cache-dir -c constraints.txt .
 
 # Copy application code
 COPY . .
