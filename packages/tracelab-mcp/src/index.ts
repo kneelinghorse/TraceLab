@@ -410,12 +410,13 @@ export const TOOLS: Tool[] = [
           maximum: 100,
         },
         offset: {
-          type: 'number',
+          type: 'integer',
           description: 'For action="get_content": where the returned text starts, in characters of the document\'s text (default: 0). To continue a long document, pass the next_offset of the previous answer.',
           minimum: 0,
+          maximum: Number.MAX_SAFE_INTEGER,
         },
         limit: {
-          type: 'number',
+          type: 'integer',
           description: 'For action="get_content": the most characters to return (1-200000, default: 40000). The answer says whether there is more (has_more) and where it starts (next_offset).',
           minimum: 1,
           maximum: 200000,
@@ -935,7 +936,7 @@ const DOCUMENT_CONTENT_OLD_PAGING =
   'start at offset 0 and pass each answer\'s next_offset to read on.';
 const GetDocumentContentInput = z.object({
   document_id: z.string().uuid(),
-  offset: z.number().int().min(0).optional().default(0),
+  offset: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional().default(0),
   limit: z
     .number()
     .int()
@@ -1887,11 +1888,21 @@ function windowOfText(
   limit: number
 ): { content: string | null; offset: number; total_characters: number; next_offset: number | null } {
   if (typeof answer.total_characters === 'number') {
+    const start = answer.offset ?? offset;
+    const next = answer.next_offset ?? null;
+    // A reader follows next_offset. One that does not move forward would have it read the
+    // same part for ever, so such an answer is refused instead of passed on.
+    if (next !== null && !(Number.isSafeInteger(next) && next > start)) {
+      throw new Error(
+        `The API answered with a next_offset of ${next} for a part that starts at ${start}. ` +
+          'It has to be a whole number after the start, so the document cannot be read on from this answer.'
+      );
+    }
     return {
       content: answer.content,
-      offset: answer.offset ?? offset,
+      offset: start,
       total_characters: answer.total_characters,
-      next_offset: answer.next_offset ?? null,
+      next_offset: next,
     };
   }
   const characters = Array.from(answer.content ?? '');
@@ -2875,8 +2886,9 @@ async function main() {
               type: 'text',
               text:
                 `Tool "${name}" was renamed in T41.7 (sprint-41). ` +
-                `Use ${migrated.tool}(action="${migrated.action}", ...) ` +
-                `with the same parameters. See packages/tracelab-mcp/CHANGELOG ` +
+                `Use ${migrated.tool}(action="${migrated.action}", ...). ` +
+                `Its arguments may have changed since: the tool's own description lists them. ` +
+                `See packages/tracelab-mcp/CHANGELOG ` +
                 `or rbook/contracts/mission-authoring-contract.md for the ` +
                 `full legacy → cluster mapping.`,
             },

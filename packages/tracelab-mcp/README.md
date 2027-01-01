@@ -276,8 +276,8 @@ selected via the `action` parameter.
 
 ### Reading a document
 
-`tracelab_document` `get_content` returns the document's stored text, once. A
-long document comes in parts, counted in characters:
+`tracelab_document` `get_content` returns the document's stored text with
+nothing repeated. A long document comes in parts, counted in characters:
 
 | Parameter | Meaning |
 | --- | --- |
@@ -291,6 +291,11 @@ The answer's `pagination` holds `offset`, `limit`, `total_characters`,
 `offset`; it is null when the text has ended. Parts join into the stored text
 exactly, so nothing repeats and nothing is skipped. A document with no extracted
 text answers with an empty `content` and a `note` that says so.
+
+A character here is one Unicode code point, as the API counts them. A part
+never ends inside an emoji, but it can end between a letter and an accent that
+is stored as its own code point; joined, the parts are still the exact text.
+Both numbers are whole numbers, and `offset` is refused above 2^53 − 1.
 
 Before 3.0.0 this action joined the document's passages, which overlap, and
 paged with `page` and `page_size`. Those two arguments are now refused for this

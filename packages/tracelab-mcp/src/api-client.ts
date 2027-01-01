@@ -308,16 +308,6 @@ export interface DocumentContentResponse {
   next_offset?: number | null;
 }
 
-export interface DocumentChunksResponse {
-  data: DocumentChunk[];
-  pagination: {
-    page: number;
-    page_size: number;
-    total: number;
-    pages: number;
-  };
-}
-
 // Mission types
 export interface MissionReference {
   title?: string;
@@ -1041,24 +1031,6 @@ export class TraceLabClient {
     return this.request<DocumentContentResponse>(
       'GET',
       `/api/v1/documents/${documentId}/content?${params}`
-    );
-  }
-
-  /**
-   * Get paginated chunks for a document
-   */
-  async getDocumentChunks(
-    documentId: string,
-    page = 1,
-    pageSize = 20
-  ): Promise<DocumentChunksResponse> {
-    const params = new URLSearchParams({
-      page: String(page),
-      page_size: String(pageSize),
-    });
-    return this.request<DocumentChunksResponse>(
-      'GET',
-      `/api/v1/documents/${documentId}/chunks?${params}`
     );
   }
 

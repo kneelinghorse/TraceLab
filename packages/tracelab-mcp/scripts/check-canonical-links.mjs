@@ -160,7 +160,14 @@ try {
   assert.ok(legacy.content[0].text.includes(contractPath));
   assert.ok(readFileSync(path.resolve(root, '../..', contractPath), 'utf8').includes('create_mission'));
   assert.equal(calls.length, 0, 'A legacy tool migration error must not create a mission');
+  // An old name whose arguments have changed since must not be said to take the same ones.
+  const legacyRead = await client.callTool({ name: 'get_document_content', arguments: { document_id: ids.document, page: 2 } });
+  assert.equal(legacyRead.isError, true);
+  assert.match(legacyRead.content[0].text, /Use tracelab_document\(action="get_content"/);
+  assert.doesNotMatch(legacyRead.content[0].text, /same parameters/);
+  assert.equal(calls.length, 0, 'A legacy tool migration error must not read a document');
   checks.push({ tool: 'create_mission', action: 'migration_error', links: 0, http: [], queries: [] });
+  checks.push({ tool: 'get_document_content', action: 'migration_error', links: 0, http: [], queries: [] });
   const tools = (await client.listTools()).tools;
   const homeDescription = tools.find(tool => tool.name === 'tracelab_home').description;
   assert.match(homeDescription, /within the last 3 days/);

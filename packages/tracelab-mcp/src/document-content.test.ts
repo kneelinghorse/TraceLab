@@ -168,6 +168,31 @@ describe('a long document comes in parts', () => {
     expect(answers.at(-1)!.continuation).toBeUndefined();
   });
 
+  it('every part but the last says how to read on, and the last says nothing', async () => {
+    api(sentences(2000));
+    const answers = await readAll({ limit: 30000 });
+    expect(answers.length).toBeGreaterThan(3);
+    for (const answer of answers.slice(0, -1)) {
+      expect(answer.pagination.has_more).toBe(true);
+      expect(answer.continuation?.next_offset).toBe(answer.pagination.next_offset);
+      expect(answer.continuation?.message).toContain(`offset=${answer.pagination.next_offset}`);
+    }
+    expect(answers.at(-1)!.pagination).toMatchObject({ has_more: false, next_offset: null });
+    expect(answers.at(-1)!.continuation).toBeUndefined();
+  });
+
+  it.each([1, 2, 7, 8, 120, 121, 122])('at a limit of %i every part says where it starts and how large it was asked to be', async (limit) => {
+    const text = 'é🙂字'.repeat(40) + '\n';
+    api(text);
+    const answers = await readAll({ limit });
+    const starts = Array.from({ length: Math.ceil(121 / limit) }, (_, k) => k * limit);
+    expect(answers.map((a) => a.content).join('')).toBe(text);
+    expect(answers.map((a) => a.pagination.offset)).toEqual(starts);
+    expect(answers.map((a) => a.pagination.next_offset)).toEqual([...starts.slice(1), null]);
+    expect(answers.map((a) => a.pagination.limit)).toEqual(starts.map(() => limit));
+    expect(answers.map((a) => a.pagination.total_characters)).toEqual(starts.map(() => 121));
+  });
+
   it('repeats no 200-character passage that the source does not repeat', async () => {
     // The source repeats one paragraph on purpose; the output must repeat it as often, no more.
     const refrain = 'This paragraph appears twice in the source, and it is long enough to be a passage on its own. '.repeat(3);
@@ -196,10 +221,36 @@ describe('a long document comes in parts', () => {
 describe('the old arguments are refused, not ignored', () => {
   // Unknown arguments are dropped silently, so a caller paging by `page` would be sent the
   // first part every time and never reach the end.
-  it.each([{ page: 2 }, { page: 1 }, { page_size: 50 }, { page: 3, page_size: 10 }])('%j', async (old) => {
+  it.each([
+    { page: 2 }, { page: 1 }, { page: 0 }, { page: '2' }, { page: null }, { page: true },
+    { page_size: 50 }, { page_size: '10' }, { page_size: null }, { page: 3, page_size: 10 },
+  ])('%j', async (old) => {
     api(sentences(5));
-    await expect(getContent(old)).rejects.toThrow(/offset.*limit/s);
+    // Each refused argument gets the message that names offset and limit, which is the text the
+    // server sends; zod's own "Invalid input" would tell the caller nothing.
+    const refusal = await getContent(old).then(
+      () => { throw new Error('the old argument was accepted'); },
+      (error: { issues?: { path: (string | number)[]; message: string }[] }) => error.issues ?? []
+    );
+    expect(refusal.map((issue) => issue.path.join('.')).sort()).toEqual(Object.keys(old).sort());
+    for (const issue of refusal) {
+      expect(issue.message).toMatch(/^get_content no longer pages by passages\. Use offset and limit, both in characters/);
+    }
     expect(requests).toEqual([]);
+  });
+
+  it.each([{ offset: 2 ** 53 }, { offset: 1e300 }])('an offset no caller can hold exactly: %j', async (bad) => {
+    api(sentences(5));
+    await expect(getContent(bad)).rejects.toThrow();
+    expect(requests).toEqual([]);
+  });
+
+  it('accepts the largest offset that is exact, and passes it on as it is', async () => {
+    api(sentences(5));
+    const answer = await getContent({ offset: Number.MAX_SAFE_INTEGER });
+    expect(requests).toEqual([`/api/v1/documents/${ID}/content?offset=9007199254740991&limit=40000`]);
+    expect(answer.content).toBe('');
+    expect(answer.pagination.next_offset).toBeNull();
   });
 
   it.each([{ limit: 0 }, { limit: -1 }, { limit: 200001 }, { limit: 1.5 }, { offset: -1 }, { offset: 2.5 }, { offset: '10' }])(
@@ -261,11 +312,81 @@ describe('against an API from before it could answer in parts', () => {
     expect(answers[0].pagination.total_characters).toBe(121);
   });
 
+  // 121 characters: a limit of 1 ends on the last character, 120 leaves one over, 121 is exact.
+  it.each([1, 2, 7, 8, 120, 121, 122])('at a limit of %i it reaches the last character, and every part says where it starts', async (limit) => {
+    const text = 'é🙂字'.repeat(40) + '\n';
+    api(text, { windows: false });
+    const answers = await readAll({ limit });
+    const starts = Array.from({ length: Math.ceil(121 / limit) }, (_, k) => k * limit);
+    expect(answers.map((a) => a.content).join('')).toBe(text);
+    expect(answers.map((a) => a.pagination.offset)).toEqual(starts);
+    expect(answers.map((a) => a.pagination.next_offset)).toEqual([...starts.slice(1), null]);
+    expect(answers.map((a) => a.pagination.limit)).toEqual(starts.map(() => limit));
+    expect(answers.map((a) => a.pagination.total_characters)).toEqual(starts.map(() => 121));
+    expect(answers.slice(0, -1).every((a) => a.continuation?.next_offset === a.pagination.next_offset)).toBe(true);
+  });
+
+  it('does not confuse a document whose text is empty with one that has none', async () => {
+    api('', { windows: false });
+    const answer = await getContent();
+    expect(answer.content).toBe('');
+    expect(answer.note).toBeUndefined();
+    expect(answer.pagination).toMatchObject({ offset: 0, total_characters: 0, next_offset: null, has_more: false });
+  });
+
+  it('returns nothing, and nothing to continue, for an offset past the end', async () => {
+    api('abc', { windows: false });
+    const answer = await getContent({ offset: 10 });
+    expect(answer.content).toBe('');
+    expect(answer.note).toBeUndefined();
+    expect(answer.pagination).toMatchObject({ offset: 10, total_characters: 3, next_offset: null, has_more: false });
+  });
+
   it('still reports a document with no extracted text', async () => {
     api(null, { windows: false });
     const answer = await getContent();
     expect(answer.content).toBe('');
     expect(answer.note).toMatch(/no extracted text/i);
     expect(answer.pagination).toMatchObject({ total_characters: 0, next_offset: null, has_more: false });
+  });
+});
+
+describe('an answer from the API that cannot be right', () => {
+  // A reader follows next_offset. One that does not move forward would have it read the same
+  // part for ever, so the answer is refused instead of passed on.
+  it.each([
+    { offset: 100, next_offset: 95 },
+    { offset: 100, next_offset: 100 },
+    { offset: 0, next_offset: 0 },
+    { offset: 0, next_offset: -1 },
+    { offset: 0, next_offset: 1.5 },
+  ])('a next_offset that does not move forward: %j', async ({ offset, next_offset }) => {
+    mockFetch.mockImplementation(async () =>
+      okJson({ id: ID, name: 'notes.md', mime_type: 'text/markdown', content: 'some text', links: [], total_characters: 500, offset, next_offset })
+    );
+    await expect(getContent({ offset })).rejects.toThrow(/next_offset/);
+  });
+
+  it('is passed on when it moves forward', async () => {
+    mockFetch.mockImplementation(async () =>
+      okJson({ id: ID, name: 'notes.md', mime_type: 'text/markdown', content: 'some text', links: [], total_characters: 500, offset: 100, next_offset: 109 })
+    );
+    expect((await getContent({ offset: 100 })).pagination).toMatchObject({ offset: 100, next_offset: 109, has_more: true });
+  });
+});
+
+describe('what the tool advertises for get_content', () => {
+  it('matches what it accepts: whole numbers, the same bounds, and no paging by passages', async () => {
+    const { TOOLS } = (await import('./index.js')) as unknown as {
+      TOOLS: { name: string; inputSchema: { properties: Record<string, { type?: string; minimum?: number; maximum?: number; description?: string }> } }[];
+    };
+    const properties = TOOLS.find((tool) => tool.name === 'tracelab_document')!.inputSchema.properties;
+    expect(properties.offset).toMatchObject({ type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER });
+    expect(properties.limit).toMatchObject({ type: 'integer', minimum: 1, maximum: 200000 });
+    expect(properties.offset.description).toMatch(/get_content.*characters.*next_offset/s);
+    expect(properties.limit.description).toMatch(/get_content.*characters.*40000.*next_offset/s);
+    // page and page_size stay for action="list" and say they are not for get_content.
+    expect(properties.page.description).toMatch(/action="list".*Not for get_content/s);
+    expect(properties.page_size.description).toMatch(/action="list".*Not for get_content/s);
   });
 });

@@ -3,8 +3,9 @@
 ## Unreleased (3.0.0)
 
 - **Breaking:** `tracelab_document` `get_content` returns the document's stored
-  text, once. It used to join the document's passages, which overlap, so text
-  repeated where two passages met and text that no passage held was missing.
+  text with nothing repeated. It used to join the document's passages, which
+  overlap, so text repeated where two passages met and text that no passage
+  held was missing.
   A long document now comes in parts counted in characters: `offset` (default
   0) and `limit` (default 40,000, at most 200,000). The answer's `pagination`
   holds `offset`, `limit`, `total_characters`, `next_offset` and `has_more`;
@@ -16,6 +17,13 @@
   `note` that says so.
 - Against an API from before it could answer in parts, the package cuts the
   part itself, so the action behaves the same.
+- `offset` and `limit` are advertised as whole numbers, which is what was
+  already accepted, and `offset` is refused above 2^53 − 1.
+- An answer from the API whose `next_offset` does not come after the part's
+  start is refused with an error, because a reader following it would never
+  reach the end.
+- The hint given for a tool name from before 2.0 no longer says the new tool
+  takes the same arguments.
 
 ## 2.2.2
 
