@@ -159,7 +159,7 @@ class TestExclusionLanguageRule:
             ("objective", "Research enterprise SaaS pricing but exclude consumer apps."),
             ("objective", "Cover the market; ignore products released before 2020."),
             ("background", "We have prior coverage — don't include anything from 2022."),
-            ("focus", "Papers without industry funding only."),
+            ("focus", "Peer-reviewed papers; exclude those with industry funding."),
             ("objective", "Do not include vendors on the gov-ban list."),
         ],
     )
@@ -181,6 +181,30 @@ class TestExclusionLanguageRule:
     def test_passes_when_no_exclusion_language(self):
         mission = _MissionStub(objective="Summarize the enterprise SaaS landscape.")
         assert self.rule.check(mission) == []
+
+    @pytest.mark.parametrize(
+        "prose_field,text",
+        [
+            # The sentence Meridian reported on 2026-11-14: "without" describes the source,
+            # it does not ask for anything to be left out.
+            ("focus", "Include archive records described without a date where the collection names them."),
+            ("objective", "Estimate the effect without relying on survey data."),
+            ("background", "The 2019 memo was circulated without a date or an author."),
+            ("focus", "WITHOUT further funding the programme ends; report what happens next."),
+        ],
+    )
+    def test_the_word_without_alone_is_not_exclusion_language(self, prose_field: str, text: str):
+        mission = _MissionStub(**{prose_field: text})
+        assert self.rule.check(mission) == []
+
+    def test_an_explicit_exclusion_word_still_fires_beside_without(self):
+        mission = _MissionStub(
+            focus="Include records described without a date, but exclude press releases."
+        )
+        violations = self.rule.check(mission)
+        assert len(violations) == 1
+        assert violations[0].field == "focus"
+        assert "'exclude'" in violations[0].message
 
 
 # ---------------------------------------------------------------------------
@@ -405,6 +429,41 @@ class TestSubmitEndpointLintIntegration:
         body = resp.json()
         assert body["status"] == "queued"
         assert body["warnings"] == []
+
+    def test_a_focus_that_says_without_submits(self, auth_headers, db_session):
+        project = _make_project(db_session)
+        mission = _make_mission(
+            db_session,
+            project_id=project.id,
+            objective="Compare Acme Corp against Globex on developer experience.",
+            success_criteria=["Return three ranked findings."],
+            required_entities=["Acme Corp", "Globex"],
+            focus="Include archive records described without a date where the collection names them.",
+        )
+        resp = TestClient(app).post(
+            f"/api/v1/missions/{mission.id}/submit",
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["status"] == "queued"
+
+    def test_a_focus_with_an_explicit_exclusion_is_still_refused(self, auth_headers, db_session):
+        project = _make_project(db_session)
+        mission = _make_mission(
+            db_session,
+            project_id=project.id,
+            objective="Compare Acme Corp against Globex on developer experience.",
+            success_criteria=["Return three ranked findings."],
+            required_entities=["Acme Corp", "Globex"],
+            focus="Include records described without a date, but exclude press releases.",
+        )
+        resp = TestClient(app).post(
+            f"/api/v1/missions/{mission.id}/submit",
+            headers=auth_headers,
+        )
+        assert resp.status_code == 422, resp.text
+        rules = {e["rule"] for e in resp.json()["detail"]["errors"]}
+        assert rules == {"exclusion-language-needs-excluded-entities"}
 
     def test_hard_fail_preserves_draft_status(self, auth_headers, db_session):
         """The mission must NOT transition to queued on a 422 lint fail."""

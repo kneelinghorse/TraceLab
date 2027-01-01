@@ -45,13 +45,16 @@ _DISTRIBUTIVE_RE = re.compile(
 # Exclusion-intent language. If any of these fire in prose but
 # excluded_entities is empty, the author said "exclude X" without telling
 # DeepSearch which X to exclude.
+#
+# The bare word "without" is deliberately not here. It mostly describes a thing
+# ("records described without a date", "without relying on survey data") and
+# asks for nothing to be left out, and a submit was refused for it.
 _EXCLUSION_LANGUAGE_RE = re.compile(
     r"\b("
     r"exclud\w*"           # exclude / excluded / excluding / exclusion
     r"|ignore"
     r"|don'?t\s+include"
     r"|do\s+not\s+include"
-    r"|without"
     r")\b",
     re.IGNORECASE,
 )
@@ -382,8 +385,8 @@ class StructuralOutputNeedsShape:
 
 class ExclusionLanguageNeedsExcludedEntities:
     """Hard rule: if prose (objective, background, focus) uses exclusion
-    language ('exclude X', 'ignore Y', 'without Z') but excluded_entities is
-    empty, the author named an exclusion intent without telling DeepSearch
+    language ('exclude X', 'ignore Y', "don't include Z") but excluded_entities
+    is empty, the author named an exclusion intent without telling DeepSearch
     which entities to exclude.
     """
 
