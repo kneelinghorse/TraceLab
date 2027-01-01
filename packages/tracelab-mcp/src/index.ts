@@ -33,7 +33,11 @@ import {
   ListToolsRequestSchema,
   Tool,
 } from '@modelcontextprotocol/sdk/types.js';
-import { z } from 'zod';
+// The zod this package installs is a 4.x release, which carries the library's security fixes.
+// The package's own input schemas stay on the version-3 interface that release still ships, so
+// ids and error wording are exactly what 2.2.x gave. Moving them to the version-4 interface
+// rewords input errors; that is 3.0.0's.
+import { z } from 'zod/v3';
 import {
   TraceLabClient,
   TraceLabAPIError,

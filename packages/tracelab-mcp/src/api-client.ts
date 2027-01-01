@@ -5,6 +5,8 @@
  * Supports both JWT token and API key authentication.
  */
 
+import { CLIENT_STRING } from './client-string.js';
+
 export interface TraceLabConfig {
   baseUrl: string;
   token?: string;
@@ -635,6 +637,7 @@ export class TraceLabClient {
     this.baseUrl = config.baseUrl.replace(/\/$/, '');
     this.headers = {
       'Content-Type': 'application/json',
+      'User-Agent': CLIENT_STRING,
     };
 
     if (config.token) {
@@ -942,7 +945,7 @@ export class TraceLabClient {
     formData.append('file', blob, data.name);
 
     // Build headers without Content-Type (browser sets it with boundary)
-    const headers: Record<string, string> = {};
+    const headers: Record<string, string> = { 'User-Agent': this.headers['User-Agent'] };
     if (this.headers['Authorization']) {
       headers['Authorization'] = this.headers['Authorization'];
     }

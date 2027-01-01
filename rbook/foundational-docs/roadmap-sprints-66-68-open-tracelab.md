@@ -1,6 +1,6 @@
 # TraceLab — Roadmap: Open TraceLab (Sprints 66–68)
 
-**Status:** Closed to new sprint sections on 2027-01-01, when Sprint 68 closed. It stays authoritative for the INTENT of Sprints 66–68; the Reasonbook record (formerly CMOS) is authoritative for STATUS. Sprint 69 onward is planned in a successor roadmap, which is committed with Sprint 69's third mission.
+**Status:** Closed to new sprint sections on 2027-01-01, when Sprint 68 closed. It stays authoritative for the INTENT of Sprints 66–68; the Reasonbook record (formerly CMOS) is authoritative for STATUS. The living roadmap from Sprint 69 on is [roadmap-sprints-69-71-research-you-can-check.md](roadmap-sprints-69-71-research-you-can-check.md).
 **Opened:** 2026-10-13, at Sprint 66 planning (session PS-2026-10-13-003).
 **Predecessor:** [roadmap-sprints-57-60-the-librarian.md](roadmap-sprints-57-60-the-librarian.md), which carried Sprints 57–65 and is now closed to new sprint sections.
 **Guiding template:** [roadmap_template.md](roadmap_template.md).
