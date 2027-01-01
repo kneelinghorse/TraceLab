@@ -1024,7 +1024,7 @@
           },
           "content": {
             "annotation": "str | None",
-            "mapping": "Document.content (full text; served only by the content endpoint)"
+            "mapping": "Document.content (the stored text, whole or the part asked for; served only by the content endpoint)"
           },
           "links": {
             "annotation": "list[app.schemas.document.DocumentLink]",

@@ -385,12 +385,25 @@ async def get_document(
     return response
 
 
+# The offset is echoed back and the caller reads on from next_offset. A JavaScript caller holds
+# whole numbers exactly only up to this, so nothing larger is accepted.
+_LARGEST_EXACT_NUMBER = 2**53 - 1
+
+
 @router.get("/{document_id}/content", response_model=DocumentContentRead)
 async def get_document_content(
     document_id: UUID,
-    offset: int = Query(0, ge=0, description="Where the returned text starts, in characters of the stored text."),
+    offset: int = Query(
+        0,
+        ge=0,
+        le=_LARGEST_EXACT_NUMBER,
+        description="Where the returned text starts, in characters of the stored text.",
+    ),
     limit: int | None = Query(
-        None, ge=1, description="The most characters to return. Omit for everything from the offset on."
+        None,
+        ge=1,
+        le=_LARGEST_EXACT_NUMBER,
+        description="The most characters to return. Omit for everything from the offset on.",
     ),
     db: Session = Depends(get_db),
     user: AuthenticatedUser = Depends(require_authenticated_user),

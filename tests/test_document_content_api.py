@@ -235,6 +235,25 @@ def test_bad_window_arguments_are_refused(client, db_session, auth_headers, para
     assert client.get(f"{API}/{document.id}/content", params=params, headers=auth_headers).status_code == 422
 
 
+LARGEST = 2**53 - 1  # the largest whole number a JavaScript caller can hold exactly
+
+
+@pytest.mark.parametrize("params", [
+    {"offset": LARGEST + 1}, {"limit": LARGEST + 1}, {"offset": "9" * 400}, {"limit": "9" * 400},
+])
+def test_a_number_too_large_for_a_javascript_caller_is_refused(client, db_session, auth_headers, params):
+    """Such a number would be echoed back as an offset the caller cannot read correctly."""
+    document = _document(db_session, _project(db_session), content="x" * 300)
+    assert client.get(f"{API}/{document.id}/content", params=params, headers=auth_headers).status_code == 422
+
+
+def test_the_largest_exact_number_is_accepted_and_answers_like_any_offset_past_the_end(client, db_session, auth_headers):
+    document = _document(db_session, _project(db_session), content="x" * 300)
+    body = client.get(f"{API}/{document.id}/content", params={"offset": LARGEST, "limit": LARGEST}, headers=auth_headers)
+    assert body.status_code == 200, body.text
+    assert (body.json()["content"], body.json()["offset"], body.json()["next_offset"], body.json()["total_characters"]) == ("", LARGEST, None, 300)
+
+
 def test_a_limit_larger_than_the_text_returns_all_of_it(client, db_session, auth_headers):
     document = _document(db_session, _project(db_session), content="0123456789" * 30)
     payload = client.get(f"{API}/{document.id}/content", params={"limit": 10**12}, headers=auth_headers).json()
