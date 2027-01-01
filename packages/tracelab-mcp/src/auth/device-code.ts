@@ -25,11 +25,7 @@
  */
 
 import os from 'os';
-import path from 'path';
-import { promises as fs } from 'fs';
-import { fileURLToPath } from 'url';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+import { PACKAGE_VERSION } from '../client-string.js';
 
 /** Response from `POST /api/v1/auth/device/code`. */
 export interface DeviceCodeResponse {
@@ -90,16 +86,14 @@ export function buildUserAgent(
   return `tracelab-mcp/${version} (${platform}; ${hostname})`;
 }
 
-/** Read the package version so the runtime User-Agent matches the shipped build. */
+/**
+ * The package version, so the runtime User-Agent matches the shipped build.
+ *
+ * It is the version the client string carries, read once and checked there: this
+ * helper used to read any package.json beside the built files without the checks.
+ */
 export async function readPackageVersion(): Promise<string> {
-  const pkgPath = path.join(__dirname, '..', '..', 'package.json');
-  try {
-    const raw = await fs.readFile(pkgPath, 'utf-8');
-    const parsed = JSON.parse(raw) as { version?: string };
-    return parsed.version ?? 'unknown';
-  } catch {
-    return 'unknown';
-  }
+  return PACKAGE_VERSION;
 }
 
 async function fetchWithTimeout(

@@ -6,9 +6,11 @@
   brings in move to their patched releases, and the package now requires SDK
   1.32.0 or newer and zod 4.6.6 or newer, so a fresh install cannot resolve an
   older one.
-- zod moves to 4.x, where the advisory GHSA-mrhx-c7xc-m3w5 is fixed, so a fresh
-  install no longer carries it and the MCP SDK checks protocol messages with the
-  fixed code. The package's own input checks stay on zod's version-3 interface
+- zod moves to 4.6.6 or newer, the first release where the advisory
+  GHSA-mrhx-c7xc-m3w5 is fixed, so a fresh install no longer carries it and the
+  MCP SDK checks protocol messages with the fixed code. (Installed beside a
+  project that has its own zod, the SDK uses that project's copy, as it always
+  has.) The package's own input checks stay on zod's version-3 interface
   (`zod/v3`), which 4.x still ships, so ids and input errors are exactly as in
   2.2.1. That interface does not have the fix: a list far over its size limit
   is still checked item by item before it is refused. Only the local MCP client
@@ -18,6 +20,10 @@
   `tracelab-mcp/<version> (<platform>)`, on uploads too. It says nothing about
   the machine. Device sign-in is unchanged: its requests still send the
   machine's name, which the approval page shows.
+- The version the package reports, in that header, at sign-in and as the MCP
+  server's own version, is read only from its own `package.json` and only if it
+  is a plain version number. Built files copied beside another project's
+  `package.json` report `unknown` and not that project's version.
 - Still runs on Node 18 and newer, checked from an installed copy on Node 18,
   20, 22 and 24. On Node 18, npm picks an older release of one of the SDK's
   HTTP-server libraries, and that release has one moderate advisory. The

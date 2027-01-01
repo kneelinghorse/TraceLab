@@ -37,13 +37,25 @@ export function versionFromManifest(raw: string): string {
   }
 }
 
-/** The shipped package.json sits one folder above both `src/` and `dist/`. */
-function packageVersion(): string {
+/**
+ * The version declared by the package.json at `file`, or `unknown`.
+ *
+ * That one file is the only place looked: not the folders above it, and not the
+ * `npm_package_version` npm sets for whichever project a command was started from.
+ */
+export function versionFromManifestFile(file: URL | string): string {
   try {
-    return versionFromManifest(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+    return versionFromManifest(readFileSync(file, 'utf8'));
   } catch {
     return 'unknown';
   }
 }
 
-export const CLIENT_STRING = buildClientString(packageVersion());
+/**
+ * This package's version. The shipped package.json sits one folder above both `src/`
+ * and `dist/`. Everything that names a version uses this: the client string, the
+ * device sign-in string and the server's own name.
+ */
+export const PACKAGE_VERSION = versionFromManifestFile(new URL('../package.json', import.meta.url));
+
+export const CLIENT_STRING = buildClientString(PACKAGE_VERSION);

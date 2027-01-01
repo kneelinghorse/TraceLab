@@ -1,8 +1,17 @@
 import os from 'node:os';
-import { readFileSync } from 'node:fs';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import path from 'node:path';
+import { mkdirSync, mkdtempSync, promises as fsPromises, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TraceLabClient } from './api-client.js';
-import { buildClientString, CLIENT_STRING, versionFromManifest } from './client-string.js';
+import { readPackageVersion } from './auth/device-code.js';
+import {
+  buildClientString,
+  CLIENT_STRING,
+  PACKAGE_VERSION,
+  versionFromManifest,
+  versionFromManifestFile,
+} from './client-string.js';
 
 // From 2.2.2 every request names the package and its version, so a client that takes
 // only a patch release still shows up in the server's request log by version. The
@@ -68,6 +77,12 @@ describe('the version comes only from this package\'s own manifest', () => {
     expect(versionFromManifest(JSON.stringify({ version: '1.0.0' }))).toBe('unknown');
   });
 
+  it('takes the name whole, not a name that merely ends or starts like it', () => {
+    for (const name of ['@evil/tracelab-mcp', 'tracelab-mcp', '@aquex/tracelab-mcp ', '@AQUEX/tracelab-mcp', '@aquex/tracelab-mcp-fork']) {
+      expect(versionFromManifest(JSON.stringify({ name, version: '2.2.2' }))).toBe('unknown');
+    }
+  });
+
   it('refuses a version that is not a plain version number', () => {
     // A header value must be plain ASCII, and a free-form string could carry anything.
     for (const version of ['2.2.2 (my-laptop)', '2.2.2\r\nX-Injected: 1', 'vérsion', '', 'latest', 222, null]) {
@@ -75,9 +90,72 @@ describe('the version comes only from this package\'s own manifest', () => {
     }
   });
 
+  it('checks the whole version, from its first character to its last', () => {
+    // Each of these has a plain version somewhere inside it.
+    for (const version of ['x2.2.2', 'v2.2.2', ' 2.2.2', '2.2.2 ', '2.2.2-rc (my-laptop)', '2.2.2-ü', '2.2.2-rc\n', '2.2']) {
+      expect(versionFromManifest(own(version))).toBe('unknown');
+    }
+  });
+
   it('answers unknown when the manifest cannot be read as JSON', () => {
     expect(versionFromManifest('{ not json')).toBe('unknown');
     expect(versionFromManifest('null')).toBe('unknown');
+  });
+});
+
+describe('the manifest is read from one named file and nowhere else', () => {
+  let folder: string;
+  const manifestIn = (dir: string) => pathToFileURL(path.join(dir, 'package.json'));
+
+  beforeEach(() => {
+    folder = mkdtempSync(path.join(os.tmpdir(), 'tracelab-mcp-manifest-'));
+    // npm sets this for whatever project a command was started from.
+    vi.stubEnv('npm_package_version', '9.9.9');
+    vi.stubEnv('npm_package_name', '@aquex/tracelab-mcp');
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    rmSync(folder, { recursive: true, force: true });
+  });
+
+  it('reads this package\'s version from its manifest file', () => {
+    writeFileSync(path.join(folder, 'package.json'), JSON.stringify({ name: '@aquex/tracelab-mcp', version: '2.2.2' }));
+    expect(versionFromManifestFile(manifestIn(folder))).toBe('2.2.2');
+  });
+
+  it('answers unknown beside another project\'s manifest, whatever npm says the version is', () => {
+    writeFileSync(path.join(folder, 'package.json'), JSON.stringify({ name: 'acme-app', version: '7.1.0' }));
+    expect(versionFromManifestFile(manifestIn(folder))).toBe('unknown');
+  });
+
+  it('answers unknown when there is no manifest, and does not throw', () => {
+    expect(versionFromManifestFile(manifestIn(folder))).toBe('unknown');
+  });
+
+  it('does not look in the folders above for one', () => {
+    writeFileSync(path.join(folder, 'package.json'), JSON.stringify({ name: '@aquex/tracelab-mcp', version: '2.2.2' }));
+    const inner = path.join(folder, 'vendor', 'tracelab');
+    mkdirSync(inner, { recursive: true });
+    expect(versionFromManifestFile(manifestIn(inner))).toBe('unknown');
+  });
+});
+
+describe('sign-in and the server\'s own name use the same version', () => {
+  it('is the version the client string carries', async () => {
+    expect(PACKAGE_VERSION).toBe(packageVersion);
+    expect(await readPackageVersion()).toBe(PACKAGE_VERSION);
+  });
+
+  it('is not read a second time, without the checks', async () => {
+    // Before 2.2.2 the sign-in helper read any package.json it found beside the built files.
+    const read = vi
+      .spyOn(fsPromises, 'readFile')
+      .mockResolvedValue(JSON.stringify({ name: 'acme-app', version: '7.1.0-internal.build.host42' }));
+    try {
+      expect(await readPackageVersion()).toBe(PACKAGE_VERSION);
+    } finally {
+      read.mockRestore();
+    }
   });
 });
 

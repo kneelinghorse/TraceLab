@@ -593,9 +593,9 @@ and skip the interactive flow.
 
 ## Development
 
-Work on the package with Node 22.12 or newer, which is what its locked
-development dependencies ask for and what CI uses. The published package runs
-on Node 18 and newer.
+Work on the package with Node 22 (22.12 or newer) or Node 24 and newer, which
+is what its locked dependencies ask for and what CI uses. The published package
+runs on Node 18 and newer.
 
 Build:
 
