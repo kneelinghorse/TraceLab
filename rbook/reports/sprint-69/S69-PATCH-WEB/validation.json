@@ -1,0 +1,176 @@
+{
+  "mission": "S69-PATCH-WEB",
+  "date": "2027-01-01",
+  "baseline": "11b380fa",
+  "scope": [
+    "apply the frontend's compatible dependency fixes: the framework and its lint preset within their major, the build and test tools at patched releases, the test DOM library across majors",
+    "clear the carried CSS-parser advisory (follow-up #490) with an in-range update plus one override on the parser's 6.x line",
+    "Tailwind stays on 3; nothing is suppressed; application code is not changed",
+    "a unit test that pins the one behaviour this patch changes for a user, and the dev container's Node version, both added after the independent review"
+  ],
+  "how_measured": {
+    "audit": "npm audit on frontend/package-lock.json, with the npm version CI uses (10.9.9) and with the one the production build uses (11.6.1)",
+    "production_path": "the production build log shows Nixpacks 1.41.0 on Node 24 with npm 11.6.1 running `npm ci`, then `npm install && npm run build`, with development dependencies left out. Both trees were exported from git and installed and built that way locally (npm 11.6.1, Node 24.22.2). For the tree before this change the local install printed the same package count and advisory counts as the real production build log (291 packages; 8 advisories: 2 critical, 1 high, 5 moderate), which is the check that the local reproduction matches"
+  },
+  "before": {
+    "audit_whole_lockfile": {
+      "packages_affected": 21,
+      "critical": 3,
+      "high": 5,
+      "moderate": 13,
+      "advisories_counted_by_the_watch": 31
+    },
+    "audit_production_dependencies_only": {
+      "packages_installed": 291,
+      "advisories": 8,
+      "critical": 2,
+      "high": 1,
+      "moderate": 5
+    }
+  },
+  "after": {
+    "audit_whole_lockfile": "0 (npm 10.9.9 and npm 11.6.1)",
+    "audit_production_dependencies_only": {
+      "packages_installed": 263,
+      "advisories": 0
+    },
+    "second_install_changes_nothing": "after `npm ci`, the build's own `npm install` reported up to date; no lockfile entry changed version, none was added or removed, and all 223 installed packages checked had the locked version. Under npm 11.6.1 that second install does rewrite the `peer` flag on 29 lockfile entries in the build folder (32 on main), which is not committed. This is a reproduction on macOS: the real production log for main says that step 'added 28 packages', which the reproduction does not show and is not explained."
+  },
+  "declared_changes": {
+    "next": "~16.3.8 -> ~16.5.3",
+    "eslint-config-next": "16.3.8 -> 16.5.3",
+    "vite": "^7.3.7 -> ^7.3.8",
+    "vitest": "^4.1.11 -> ^4.1.12",
+    "zod": "^4.1.12 -> ^4.6.6 (locked 4.6.7)",
+    "jsdom": "^26.1.0 -> ^31.3.0 (tests only)",
+    "override": "@tailwindcss/typography's postcss-selector-parser -> ^6.1.6; the plugin pins 6.0.10 exactly. One copy of the parser is now installed, 6.1.6, where there were two (6.1.4 and 6.0.10)",
+    "unchanged_on_purpose": "tailwindcss 3.4.19, @tailwindcss/typography 0.5.20, @playwright/test 1.56.1, react 19.2.0, typescript 5.9.3, the two vendored OODS tarballs, engines.node"
+  },
+  "lockfile": {
+    "entries": "727 -> 696",
+    "unchanged": "589 keep their version. 14 of those changed only a flag: 10 that were installed in production through the removed file-matching library are now development-only, 3 small packages (tinyglobby, fdir, picomatch) that were development-only are now installed in production through the updated sucrase, and tslib became optional",
+    "changed": {
+      "total": 88,
+      "production": 42,
+      "development": 46
+    },
+    "added": {
+      "total": 19,
+      "production": 12,
+      "development": 7
+    },
+    "removed": {
+      "total": 50,
+      "production": 32,
+      "development": 18
+    },
+    "changed_across_a_major": "14, all development-only: the test DOM library and the packages it brings, and one matcher nested under the TypeScript lint parser. No production dependency crossed a major",
+    "how_it_was_resolved": "the six declared changes and the override; then `npm audit fix` without --force for the compatible fixes; then `npm update sucrase`, an in-range update (3.35.0 -> 3.35.1) of the tool Tailwind uses to read its configuration, whose new release no longer depends on the file-matching library that `npm audit fix` could not move. That removed the library and its own dependencies rather than overriding them",
+    "sharp": "0.35.5 -> 0.35.6: the patched framework release requires ^0.35.6. Decision #669 (this mission's pins) keeps sharp unless a fix requires a move; this one is required by the framework",
+    "written_by": "npm 11.19.1, then rewritten by `npm 10.9.9 install --package-lock-only` so it stays in the form CI's npm writes (npm 11 adds a libc field on 25 platform-specific entries; nothing else differs). npm 10.9.9 cannot resolve this change from the old lockfile: it stops with the resolver error CONTRIBUTING.md already describes, and npm 11 is the documented way round it"
+  },
+  "lint": {
+    "result": "npm run lint passes",
+    "what_changed": "the patched lint preset requires eslint-plugin-react-hooks ^7.1.0 (the old preset accepted 7.0.1) and the newer plugin's set-state-in-effect rule reports 16 existing effects in 9 files",
+    "what_was_done": "frontend/eslint.config.mjs switches that one rule off for those 9 files and leaves it an error everywhere else. Application code is not changed in this mission",
+    "checked": "a probe component with a setState call in an effect, placed in another folder, is still reported; the probe was removed",
+    "follow_up": 510,
+    "effective_rules_compared": "`eslint --print-config` for an ordinary source file on main and on this branch: 113 rule settings are identical. One is gone: the newer plugin retired react-hooks/component-hook-factories, an error before. It remains in the plugin only as a stub that reports nothing, so it cannot be kept. Four probe patterns written for it were not reported by the old plugin either.",
+    "decision": 681
+  },
+  "validation": {
+    "type_check": "passes",
+    "unit_tests": {
+      "files": 50,
+      "passed": 465,
+      "before": "49 files, 460 passed on main (CI)",
+      "compared": "the 460 earlier tests, test by test with the JSON reporter, before the new test was added: the same names, all passing on both sides, none skipped. The 5 added are the new form test.",
+      "environment": "Node 24.22.2 locally"
+    },
+    "production_build": "passes on the patched framework release; 34 page routes, the same set as before; the two admin routes CI checks are present",
+    "browser_suite": {
+      "spec_files": 27,
+      "passed": 218,
+      "failed": 0,
+      "retries": 0,
+      "how": "the 27 spec files CI names, read from the workflow file, against `next start` on the production build, one worker, Chromium from Playwright 1.56.1"
+    },
+    "node_requirement": "the new test DOM library needs Node ^22.22.2, ^24.15.0 or >=26. The independent review swapped the Node binary under the same installed packages: on 20.19.0 and 22.12.0 none of the 49 test files starts (its HTTP client calls a zlib function those versions lack), on 22.22.2 all pass, and main's tree passed on 20.19.0. CI runs Node 22 (22.23.5 in the production-build job, 22.24.0 in the others, on 2027-01-01). It is a development dependency, so the production build, which leaves those out, never installs it. CONTRIBUTING.md and frontend/README.md say 22.22.2 for the unit tests; engines.node stays >=22.12.0 because that is what the app needs and the production build reads it.",
+    "dev_container": "the checked-in dev container installed Node 20 and runs `npm ci` in frontend, so its unit tests would no longer start. It now asks for Node 22. It was not rebuilt to check (decision #683)."
+  },
+  "built_css_before_and_after": {
+    "how": "both trees built the production way described above; scripts kept in the session's scratch folder",
+    "stylesheets": 3,
+    "byte_identical": "2 of 3, holding 182,405 of 184,516 bytes: the two that carry the app's own styles",
+    "the_third": "the web-font stylesheet, 2,111 -> 2,063 bytes. 61 pieces on each side, 9 differ: 7 font-file addresses and the 2 generated class names for the font. Nothing else differs",
+    "font_files": "7 before and 7 after, the same contents byte for byte under new file names",
+    "class_names_used_consistently": "in each build the font class its stylesheet defines is the one its 16 prerendered pages use"
+  },
+  "routes_before_and_after": {
+    "how": "both production builds served locally with `next start`; 35 paths asked of each: the 31 routes in the pages manifest (30 pages and the version endpoint, with a sample id in dynamic ones), the 2 redirects in the migration map, and 2 paths that do not exist",
+    "result": "35 of 35 identical in status, in the headers cache-control, content-type, location, referrer-policy, refresh, vary and x-powered-by, and in HTML once build-specific names are masked (hashed asset file names, the build id, the generated font class, and how many script files the page is split into)",
+    "statuses": "29 answered 200, 2 answered 308 (/inbox to /, /search to /librarian), 4 answered 404 (the 404 page, /missions/queue, and the 2 missing paths), the same on both builds",
+    "limit": "pages were asked signed out and without an API behind them, so this compares the server's first answer and the static shell, not signed-in screens. The browser suite covers those with its mocked API. The mask also removes every script tag, which hides one real difference the independent review found: the new framework release adds one inline script to every page. The app sets no content security policy, so nothing changes for a visitor today."
+  },
+  "red_tests": "the watch's frontend job, red on the pull request before this one and on main (31 findings), is the failing check this change turns green. The new form test fails on main in 3 of its 5 cases and passes here.",
+  "decisions": [
+    666,
+    669,
+    681,
+    682,
+    683,
+    684
+  ],
+  "follow_ups": [
+    510,
+    512,
+    513
+  ],
+  "carried": "follow-up #490 (the two build-tool advisories carried since October) is cleared by this change: one was no longer listed, the other is the CSS parser this change moves",
+  "production": "not yet: recorded after the pull request is merged and deployed",
+  "independent_review": {
+    "who": "a separate agent with no part in the change, told to refute six claims by running things itself; about 45 minutes, 155 tool calls",
+    "verdict": "nothing blocks the merge",
+    "found": [
+      "the form's length counting changed (above). The receipt had said nothing a user can see changes. Confirmed, accepted as decision #682 and pinned by a test.",
+      "the dev container can no longer run the unit tests. Fixed by moving it to Node 22 (decision #683).",
+      "the route comparison's mask hid a new inline framework script on every page. The limit is now stated.",
+      "the newer lint plugin retired one rule. Now stated; it cannot be kept.",
+      "the framework's new agent reminders. Confirmed by running the dev server; left at the default and asked (follow-up #512).",
+      "four places where this receipt was imprecise: the 589 'unchanged' entries include 14 flag changes; the route description counted the version endpoint twice; the second install rewrites a flag on 29 entries; CI's Node version differs between jobs. All corrected."
+    ],
+    "attacked_and_held": [
+      "the audit: 0 findings under npm 10.9.9 and 11.6.1; the watch green; no advisory record for any of the 685 registry name-and-version pairs in the new lockfile, against 16 pairs with records in the old one; registry hosts, integrity hashes and install-script packages unchanged; no downgrade",
+      "production changes: all 42 are minor or patch; no response header on one side only; page data identical apart from the build id; 2 of 3 stylesheets byte-identical including all typography output",
+      "the lint block: without it exactly 16 errors, all that rule, in exactly the 9 files; the rule stays an error for the other 228 linted files; 15 look-alike paths and renamed copies are still reported",
+      "the tests: 1,763 assertions ran on each side and matched for all 460 unit tests over two runs; 112 source mutations gave the same outcome on both trees; 218 of 218 browser tests on both builds with 4,698 expect steps in the same order and the same mocked API calls in 216 tests",
+      "the lockfile instructions: the committed lockfile is byte-identical after the documented npm 10.9.9 command; a fresh npm 10.9.9 resolve stops with the error the guide names",
+      "the receipt's numbers: entries, changes, majors, audit counts, production-path installs, stylesheet sizes, the 16 findings in 9 files"
+    ],
+    "seen_on_both_sides_not_from_this_change": "the report page sometimes throws an uncaught error during one browser spec while the tests pass (follow-up #513); three unit tests fail singly and intermittently under parallel load; 63 of 112 sampled source mutations go unnoticed by the unit tests",
+    "not_reached": [
+      "a pixel comparison of rendered pages, and anything against a real backend or a signed-in session",
+      "mutations through the browser suite",
+      "a build on production's exact Node version and on Linux; why production's log says the second install 'added 28 packages'",
+      "an actual dev container build; Node versions between 22.12.0 and 22.22.2"
+    ]
+  },
+  "what_changes_for_a_user": {
+    "form_length_counting": {
+      "what": "the create-mission form now measures a title's and an objective's length in characters, so an emoji counts once. The schema library counted UTF-16 units until its patched release.",
+      "seen": "the same inputs through the schema library in each tree: with 4.1.12 a title of 'a' plus one emoji is accepted and a title of 200 emoji is refused; with 4.6.7 the first is refused and the second accepted. The independent review saw the same in Chromium on both production builds, with the form's own messages.",
+      "the_api_agrees_with_the_new_behaviour": "the API's own schema (MissionCreate), run on the same inputs without a database: it refuses the 2-character title, accepts 200 emoji, refuses 256, refuses an 8-character objective and accepts one of 10 emoji. Before the patch the form let through text the API then refused, and refused text the API accepts.",
+      "who_is_affected": "only text with characters outside the basic plane, such as emoji, within a few characters of a limit: title 3 to 255, objective at least 10. The mission id is limited to ASCII by its pattern.",
+      "pinned_by": "frontend/src/lib/schemas/apiMissionForm.test.ts, 5 cases; 3 of them fail on main",
+      "decision": 682
+    },
+    "seen_only_by_the_review": "at library level, not through any form: record fields accept an object that has its own 'constructor' key, and the wording of two number messages changed (Infinity, and numbers past the safe integer range). The image endpoint answers a missing image with 404 where it answered 400; the app does not use the framework's image component. Not reproduced by the author."
+  },
+  "framework_agent_reminders": {
+    "what": "Next 16.5 adds experimental.agentUpgrade, on by default with the value 'security'",
+    "seen_by_running_the_dev_server_in_a_scratch_copy": "16.5.3 writes a second block into AGENTS.md in the app folder, 'Next.js upgrade reminders', telling agents to follow the framework's reminders. 16.3.8 already wrote a rules block there and a CLAUDE.md. With `experimental: { agentUpgrade: false }` the new block is removed and the server prints an 'Experiments' notice.",
+    "read_in_the_installed_source_not_run": "when the installed release has a security advisory with a ready fix and the command is run by an agent, `next build` or `next dev` stops once with exit code 1 and a message addressed to the agent; a retry within five minutes continues. It asks an advisory service for the installed version on such runs.",
+    "not_affected": "CI and the production build: there is no agent marker and no terminal there",
+    "what_was_done": "left at the vendor default. Whether to switch a security reminder off is the operator's choice; it is asked as follow-up #512, with the recommendation to switch it off because the dependency watch already fails on any advisory with a published fix."
+  }
+}

@@ -4,7 +4,7 @@ Next.js 14 (Pages Router) workspace that exposes the Mission Protocol CRUD + qua
 
 ## Prerequisites
 
-- Node.js v18+ (repo uses v24.6.0 via local toolchain)
+- Node.js 22.22.2 or newer (22.12 runs the app; the unit tests need 22.22.2)
 - FastAPI backend running locally on port `8000` (or provide `NEXT_PUBLIC_API_BASE_URL`)
 
 ## Scripts
