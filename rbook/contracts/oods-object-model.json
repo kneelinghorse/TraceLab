@@ -1024,11 +1024,23 @@
           },
           "content": {
             "annotation": "str | None",
-            "mapping": "Document.content (full text; served only by the content endpoint)"
+            "mapping": "Document.content (the stored text, whole or the part asked for; served only by the content endpoint)"
           },
           "links": {
             "annotation": "list[app.schemas.document.DocumentLink]",
             "mapping": "Document provenance links \u2192 DocumentLink[]"
+          },
+          "total_characters": {
+            "annotation": "<class 'int'>",
+            "mapping": "Transport/request envelope; not a displayed object field."
+          },
+          "offset": {
+            "annotation": "<class 'int'>",
+            "mapping": "Transport/request envelope; not a displayed object field."
+          },
+          "next_offset": {
+            "annotation": "int | None",
+            "mapping": "Transport/request envelope; not a displayed object field."
           }
         }
       },

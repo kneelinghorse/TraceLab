@@ -93,6 +93,41 @@ def is_legacy_auto_generated_draft(report: Report, mission: Mission) -> bool:
     )
 
 
+def is_server_written_copy(report: Report, mission: Mission) -> bool:
+    """Return whether ``report`` is the copy the server itself wrote for ``mission``.
+
+    It is known by two things together: the mission links to the report, and the
+    report's prompt holds the marker the server writes for that mission (either
+    format). The report's origin does not tell: a report that a caller linked to
+    a mission by hand carries the same origin, and that one is the caller's text.
+    """
+    return (
+        mission.result_report_id is not None
+        and mission.result_report_id == report.id
+        and report.prompt
+        in (
+            auto_report_prompt(mission.mission_id),
+            legacy_auto_report_prompt(mission.mission_id),
+        )
+    )
+
+
+def mission_report_text(report: Report, mission: Mission | None) -> str:
+    """Return the text a reader of ``report`` gets.
+
+    The server's own copy stores a short shell rendered from the protocol, while
+    the mission's result text is the report itself. So for that copy the result
+    text is returned, when the mission has one. Every other report, and the copy
+    of a mission with no result text, returns what is stored. ``mission`` is the
+    mission linked to the report, or None when the reader may not read it.
+    """
+    if mission is not None and is_server_written_copy(report, mission):
+        result = mission.result_markdown
+        if result and result.strip():
+            return result
+    return report.content
+
+
 def format_protocol_to_markdown(protocol: dict[str, Any], mission_title: str) -> str:
     """Format a result_protocol into readable markdown content.
 

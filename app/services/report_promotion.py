@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from app.models.document import Document
 from app.models.mission import Mission
 from app.models.report import Report
+from app.services.auto_report import mission_report_text
 from app.services.document_ingestion import DocumentIngestionService
 from app.services.ownership import project_owner_workspace
 from app.services.pedr.cache import invalidate_pedr_cache
@@ -75,9 +76,15 @@ class ReportPromotionService:
         status_details: dict[str, Any] | None = None,
         owner_id: UUID | None = None,
         workspace_id: UUID | None = None,
+        content: str | None = None,
     ) -> Document:
-        """Promote any project report through the canonical ingestion pipeline."""
-        if not report.content:
+        """Promote any project report through the canonical ingestion pipeline.
+
+        ``content`` is the text to index when it is not the report's stored text:
+        a mission's own report copy is promoted with the mission's result text.
+        """
+        text = report.content if content is None else content
+        if not text:
             raise ReportPromotionError("Report has no content to promote")
         if report.project_id is not None and report.project_id != project_id:
             raise ReportPromotionError("Report does not belong to the target project")
@@ -103,8 +110,8 @@ class ReportPromotionService:
             project_id=project_id,
             name=document_name,
             file_type="report",
-            content=report.content,
-            file_size=len(report.content.encode("utf-8")),
+            content=text,
+            file_size=len(text.encode("utf-8")),
             mime_type="text/markdown",
             source_type="analysis",
             source_origin="synthesized",
@@ -142,7 +149,7 @@ class ReportPromotionService:
             result = self._get_ingestion_service().process_document(
                 db=db,
                 document_id=document.id,
-                file_content=report.content.encode("utf-8"),
+                file_content=text.encode("utf-8"),
             )
             ingestion_status = result.get("status")
             if ingestion_status != "completed":
@@ -219,6 +226,8 @@ class ReportPromotionService:
                 "mission_id": mission.mission_id,
             },
             status_details={"mission_id": mission.mission_id},
+            # The server's own copy stores a shell; the mission's result is its text.
+            content=mission_report_text(report, mission),
         )
 
         current_doc_ids = list(mission.result_document_ids or [])

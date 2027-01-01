@@ -8,6 +8,7 @@ from app.models.evidence_ledger import LedgerEntry, LedgerNote
 from app.models.mission import Mission
 from app.models.project import Project
 from app.models.report import Report
+from app.services.auto_report import is_server_written_copy, mission_report_text
 from app.services.evidence_ledger import evidence_access_filter
 from app.services.evidence_scope import evidence_href, readable_evidence, scoped_query
 
@@ -25,14 +26,43 @@ def report_notes(db: Session, user: AuthenticatedUser, reports: list[Report]) ->
     return {note.id: note for note in notes.all()}
 
 
+def report_text(db: Session, user: AuthenticatedUser, report: Report) -> str:
+    """Return a report's text as this reader gets it.
+
+    For the copy the server wrote for a mission that is the mission's result
+    text, and the result is the mission's: it is returned only to a reader who
+    may read that mission. Anyone else, and every other report, gets the stored
+    text. Never use the report's own read grant for the mission.
+    """
+    return mission_report_text(report, _own_mission(report, _linked_missions(db, user, [report]).get(report.id, [])))
+
+
+def _linked_missions(db: Session, user: AuthenticatedUser, reports: list[Report]) -> dict:
+    """The missions this reader may read that link to each report, in a steady order.
+
+    More than one mission can link to the same report.
+    """
+    linked: dict = {}
+    for mission in scoped_query(db, user, Mission).filter(
+        Mission.result_report_id.in_([report.id for report in reports]),
+    ).order_by(Mission.id).all():
+        linked.setdefault(mission.result_report_id, []).append(mission)
+    return linked
+
+
+def _own_mission(report: Report, linked: list[Mission]) -> Mission | None:
+    """Among the missions linked to a report, the one whose copy it is, if the reader may read it."""
+    return next((mission for mission in linked if is_server_written_copy(report, mission)), None)
+
+
 def report_labels(db: Session, user: AuthenticatedUser, reports: list[Report]) -> dict:
     """Never use a report's joined project or source relationship as a read grant."""
     projects = {p.id: p for p in scoped_query(db, user, Project).filter(
         Project.id.in_([r.project_id for r in reports]), Project.deleted_at.is_(None),
     ).all()}
-    missions = {m.result_report_id: m for m in scoped_query(db, user, Mission).filter(
-        Mission.result_report_id.in_([r.id for r in reports if r.origin == "mission"]),
-    ).order_by(Mission.id).all()}
+    # A report is labelled by the mission whose copy it is; one that missions only point at, by the last of them.
+    linked = _linked_missions(db, user, [r for r in reports if r.origin == "mission"])
+    missions = {r.id: _own_mission(r, linked[r.id]) or linked[r.id][-1] for r in reports if r.id in linked}
     collections = {c.id: c for c in scoped_query(db, user, Collection).filter(
         Collection.id.in_([s.source_id for r in reports for s in r.sources if s.source_type == "collection"]),
     ).all()}

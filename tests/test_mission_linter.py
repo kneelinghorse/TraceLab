@@ -21,6 +21,7 @@ from app.services.mission_linter import (
     DistributivePhrasingNeedsEntities,
     ExclusionLanguageNeedsExcludedEntities,
     StructuralOutputNeedsShape,
+    WithoutMayMeanExclusion,
     lint_mission_for_submit,
 )
 
@@ -159,7 +160,7 @@ class TestExclusionLanguageRule:
             ("objective", "Research enterprise SaaS pricing but exclude consumer apps."),
             ("objective", "Cover the market; ignore products released before 2020."),
             ("background", "We have prior coverage — don't include anything from 2022."),
-            ("focus", "Papers without industry funding only."),
+            ("focus", "Peer-reviewed papers; exclude those with industry funding."),
             ("objective", "Do not include vendors on the gov-ban list."),
         ],
     )
@@ -180,6 +181,109 @@ class TestExclusionLanguageRule:
 
     def test_passes_when_no_exclusion_language(self):
         mission = _MissionStub(objective="Summarize the enterprise SaaS landscape.")
+        assert self.rule.check(mission) == []
+
+    @pytest.mark.parametrize(
+        "prose_field,text",
+        [
+            # The sentence Meridian reported on 2026-11-14: "without" describes the source,
+            # it does not ask for anything to be left out.
+            ("focus", "Include archive records described without a date where the collection names them."),
+            ("objective", "Estimate the effect without relying on survey data."),
+            ("background", "The 2019 memo was circulated without a date or an author."),
+            ("focus", "WITHOUT further funding the programme ends; report what happens next."),
+        ],
+    )
+    def test_the_word_without_alone_is_not_exclusion_language(self, prose_field: str, text: str):
+        mission = _MissionStub(**{prose_field: text})
+        assert self.rule.check(mission) == []
+
+    def test_an_explicit_exclusion_word_still_fires_beside_without(self):
+        mission = _MissionStub(
+            focus="Include records described without a date, but exclude press releases."
+        )
+        violations = self.rule.check(mission)
+        assert len(violations) == 1
+        assert violations[0].field == "focus"
+        assert "'exclude'" in violations[0].message
+
+
+# ---------------------------------------------------------------------------
+# WithoutMayMeanExclusion (soft warning)
+# ---------------------------------------------------------------------------
+
+class TestWithoutMayMeanExclusionRule:
+    """A bare "without" no longer refuses a submit, so the author is told it was seen."""
+
+    rule = WithoutMayMeanExclusion()
+
+    @pytest.mark.parametrize(
+        "prose_field,text",
+        [
+            ("focus", "Compare the vendors without Acme Corp."),
+            ("objective", "List the 2024 filings without the amended ones."),
+            ("background", "Earlier coverage was written without the EU market."),
+            ("focus", "Include archive records described without a date where the collection names them."),
+            ("objective", "WITHOUT Globex, rank the remaining suppliers."),
+        ],
+    )
+    def test_warns_when_a_field_says_without_and_nothing_is_excluded(self, prose_field: str, text: str):
+        violations = self.rule.check(_MissionStub(**{prose_field: text}))
+        assert [(v.rule, v.field) for v in violations] == [("without-may-mean-exclusion", prose_field)]
+        assert "excluded_entities" in violations[0].message
+        assert "excluded_entities" in (violations[0].suggestion or "")
+
+    def test_it_is_a_warning_and_never_refuses(self):
+        result = lint_mission_for_submit(_MissionStub(focus="Compare the vendors without Acme Corp."))
+        assert result.errors == []
+        assert [(w.rule, w.field) for w in result.warnings] == [("without-may-mean-exclusion", "focus")]
+
+    def test_names_every_field_that_says_it(self):
+        mission = _MissionStub(
+            objective="Estimate the effect without relying on survey data.",
+            background="Nothing to note.",
+            focus="Compare the vendors without Acme Corp.",
+        )
+        assert [v.field for v in self.rule.check(mission)] == ["objective", "focus"]
+
+    @pytest.mark.parametrize("excluded", [["Acme Corp"], ["Acme Corp", "Globex"]])
+    def test_is_quiet_when_something_is_excluded(self, excluded):
+        mission = _MissionStub(focus="Compare the vendors without Acme Corp.", excluded_entities=excluded)
+        assert self.rule.check(mission) == []
+
+    def test_an_empty_list_of_excluded_entities_excludes_nothing(self):
+        mission = _MissionStub(focus="Compare the vendors without Acme Corp.", excluded_entities=[])
+        assert [v.field for v in self.rule.check(mission)] == ["focus"]
+
+    def test_is_quiet_when_the_submit_is_already_refused_for_exclusion_language(self):
+        mission = _MissionStub(
+            objective="Rank the suppliers without Globex.",
+            focus="Include records described without a date, but exclude press releases.",
+        )
+        assert self.rule.check(mission) == []
+        result = lint_mission_for_submit(mission)
+        assert [e.rule for e in result.errors] == ["exclusion-language-needs-excluded-entities"]
+        assert [w.rule for w in result.warnings if w.rule == "without-may-mean-exclusion"] == []
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "Summarize the enterprise SaaS landscape.",
+            "Cover the Withoutabox archive and what replaced it.",
+            "Compare pricing with and with-out discounts.",
+        ],
+    )
+    def test_is_quiet_when_the_word_is_not_there(self, text: str):
+        for prose_field in ("objective", "background", "focus"):
+            assert self.rule.check(_MissionStub(**{prose_field: text})) == []
+
+    def test_reads_the_same_three_fields_as_the_rule_that_refuses(self):
+        mission = _MissionStub(
+            title="Vendors without Acme",
+            success_criteria=["Return three findings without duplicates."],
+            deliverables=["A table without empty rows."],
+            constraints=["Finish without paid sources."],
+        )
         assert self.rule.check(mission) == []
 
 
@@ -405,6 +509,61 @@ class TestSubmitEndpointLintIntegration:
         body = resp.json()
         assert body["status"] == "queued"
         assert body["warnings"] == []
+
+    def test_a_focus_that_says_without_submits(self, auth_headers, db_session):
+        project = _make_project(db_session)
+        mission = _make_mission(
+            db_session,
+            project_id=project.id,
+            objective="Compare Acme Corp against Globex on developer experience.",
+            success_criteria=["Return three ranked findings."],
+            required_entities=["Acme Corp", "Globex"],
+            focus="Include archive records described without a date where the collection names them.",
+        )
+        resp = TestClient(app).post(
+            f"/api/v1/missions/{mission.id}/submit",
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["status"] == "queued"
+        # It submits, and says that it saw the word.
+        assert [(w["rule"], w["field"]) for w in resp.json()["warnings"]] == [("without-may-mean-exclusion", "focus")]
+
+    def test_a_focus_that_says_without_submits_quietly_when_something_is_excluded(self, auth_headers, db_session):
+        project = _make_project(db_session)
+        mission = _make_mission(
+            db_session,
+            project_id=project.id,
+            objective="Compare Acme Corp against Globex on developer experience.",
+            success_criteria=["Return three ranked findings."],
+            required_entities=["Acme Corp", "Globex"],
+            excluded_entities=["Initech"],
+            focus="Compare the two without Initech.",
+        )
+        resp = TestClient(app).post(
+            f"/api/v1/missions/{mission.id}/submit",
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["warnings"] == []
+
+    def test_a_focus_with_an_explicit_exclusion_is_still_refused(self, auth_headers, db_session):
+        project = _make_project(db_session)
+        mission = _make_mission(
+            db_session,
+            project_id=project.id,
+            objective="Compare Acme Corp against Globex on developer experience.",
+            success_criteria=["Return three ranked findings."],
+            required_entities=["Acme Corp", "Globex"],
+            focus="Include records described without a date, but exclude press releases.",
+        )
+        resp = TestClient(app).post(
+            f"/api/v1/missions/{mission.id}/submit",
+            headers=auth_headers,
+        )
+        assert resp.status_code == 422, resp.text
+        rules = {e["rule"] for e in resp.json()["detail"]["errors"]}
+        assert rules == {"exclusion-language-needs-excluded-entities"}
 
     def test_hard_fail_preserves_draft_status(self, auth_headers, db_session):
         """The mission must NOT transition to queued on a 422 lint fail."""

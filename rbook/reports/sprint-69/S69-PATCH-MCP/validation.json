@@ -137,8 +137,6 @@
   "follow_ups": [
     515
   ],
-  "registry": "not yet: 2.2.2 is published by Derek after this pull request is merged, from the reviewed tarball file so that the registry gets exactly what was tested. The clean install from the registry, its audit and the request-log check are recorded then. The hosting platform's request log records each request's User-Agent (field clientUa), so that check can be made.",
-  "the_whole_watch": "after this pull request the watch's python job and its jobs for the root, frontend and package lockfiles are green. Its job for services/markdown-ingestion, a folder nothing builds or runs, stays red until that folder is patched or removed, which is Derek's decision.",
   "second_independent_review": {
     "how": "a second agent, with none of the first review's conclusions, was given the second commit and six claims to refute, and worked only in its own scratch folder with its own installs and containers: 18 minutes, 68 tool calls",
     "verdict": "safe to publish as 2.2.2; nothing it found blocks the release",
@@ -164,5 +162,15 @@
     ],
     "not_reached": "Windows, yarn Plug'n'Play, Bun and Deno; older real SDK clients against the final build; the 3,000,000-item memory run (3,000 through the server and 300,000 at library level were run); the first commit was not re-reviewed",
     "after_it": "the changes it led to were checked as recorded above (unit tests, installed-package check, four Node versions, the comparison with 2.2.1, and the built files beside another project's manifest). No third review was run."
-  }
+  },
+  "production": {
+    "merged": "pull request 446, squash-merged as 2a0061c6 on 2027-01-01 at 22:13 UTC; the package folder on main is identical to the reviewed commit's",
+    "deploy": "the Post-Deploy Check passed: both services answer with commit 2a0061c6, and the production smoke passed",
+    "watch_on_main": "the Dependency Watch's job for packages/tracelab-mcp is green. The watch as a whole is still red, only for services/markdown-ingestion.",
+    "request_log": "one read-only call (the project list) made through the 2.2.2 tarball installed in an empty folder, with the sign-in already stored on this machine: the production request log shows GET /api/v1/projects 200 with User-Agent tracelab-mcp/2.2.2 (darwin) at 22:14:14 UTC. The same check from a registry install is still owed.",
+    "release_file": "artifacts/tracelab-mcp-2.2.2/aquex-tracelab-mcp-2.2.2.tgz in the repository folder (git-ignored): the tarball the checks ran against, sha256 6a3d2c2c8077fca6 (first 16 characters). A dry run of publishing it shows @aquex/tracelab-mcp@2.2.2, 28 files, public access, tag latest.",
+    "state": "blocked on the publish, which is Derek's to run (decision 456). Until 2.2.2 is on the registry no package change is merged to main."
+  },
+  "registry": "not yet: 2.2.2 is published by Derek after this pull request is merged, from the reviewed tarball file so that the registry gets exactly what was tested. The clean install from the registry, its audit and the request-log check are recorded then. The hosting platform's request log records each request's User-Agent (field clientUa), so that check can be made.",
+  "the_whole_watch": "after this pull request the watch's python job and its jobs for the root, frontend and package lockfiles are green. Its job for services/markdown-ingestion, a folder nothing builds or runs, stays red until that folder is patched or removed, which is Derek's decision."
 }

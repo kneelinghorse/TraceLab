@@ -385,13 +385,36 @@ async def get_document(
     return response
 
 
+# The offset is echoed back and the caller reads on from next_offset. A JavaScript caller holds
+# whole numbers exactly only up to this, so nothing larger is accepted.
+_LARGEST_EXACT_NUMBER = 2**53 - 1
+
+
 @router.get("/{document_id}/content", response_model=DocumentContentRead)
 async def get_document_content(
     document_id: UUID,
+    offset: int = Query(
+        0,
+        ge=0,
+        le=_LARGEST_EXACT_NUMBER,
+        description="Where the returned text starts, in characters of the stored text.",
+    ),
+    limit: int | None = Query(
+        None,
+        ge=1,
+        le=_LARGEST_EXACT_NUMBER,
+        description="The most characters to return. Omit for everything from the offset on.",
+    ),
     db: Session = Depends(get_db),
     user: AuthenticatedUser = Depends(require_authenticated_user),
 ) -> DocumentContentRead:
-    """Return the document's full extracted text plus its source report/mission links."""
+    """Return the document's extracted text plus its source report/mission links.
+
+    With no arguments that is the whole text, as before. With ``offset`` and
+    ``limit`` it is one window of it, and ``next_offset`` says where the next
+    window starts, so a long document can be read in parts with nothing repeated
+    and nothing skipped.
+    """
     document = (
         db.query(Document)
         .options(
@@ -417,6 +440,14 @@ async def get_document_content(
     authorize_or_403(user, "read", document, db)
     response = DocumentContentRead.model_validate(document)
     response.links = [DocumentLink(**link) for link in document_links(db, user, document)]
+    response.offset = offset
+    text = document.content
+    if text is not None:
+        total = len(text)
+        end = total if limit is None else min(total, offset + limit)
+        response.content = text[offset:end]
+        response.total_characters = total
+        response.next_offset = end if end < total else None
     return response
 
 

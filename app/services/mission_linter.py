@@ -45,16 +45,27 @@ _DISTRIBUTIVE_RE = re.compile(
 # Exclusion-intent language. If any of these fire in prose but
 # excluded_entities is empty, the author said "exclude X" without telling
 # DeepSearch which X to exclude.
+#
+# The bare word "without" is deliberately not here. It mostly describes a thing
+# ("records described without a date", "without relying on survey data") and
+# asks for nothing to be left out, and a submit was refused for it. It gets a
+# warning instead: see WithoutMayMeanExclusion.
 _EXCLUSION_LANGUAGE_RE = re.compile(
     r"\b("
     r"exclud\w*"           # exclude / excluded / excluding / exclusion
     r"|ignore"
     r"|don'?t\s+include"
     r"|do\s+not\s+include"
-    r"|without"
     r")\b",
     re.IGNORECASE,
 )
+
+# The bare word, which the soft rule WithoutMayMeanExclusion reports.
+_WITHOUT_RE = re.compile(r"\bwithout\b", re.IGNORECASE)
+
+# The prose the two exclusion rules read. Success criteria, deliverables and
+# constraints say what to return and how, not what to leave out.
+_EXCLUSION_PROSE_FIELDS = ("objective", "background", "focus")
 
 # Proper-noun candidate heuristic: a Title-Case token or all-caps acronym
 # that is not a common sentence-starter word. We deliberately cast a wide
@@ -382,8 +393,8 @@ class StructuralOutputNeedsShape:
 
 class ExclusionLanguageNeedsExcludedEntities:
     """Hard rule: if prose (objective, background, focus) uses exclusion
-    language ('exclude X', 'ignore Y', 'without Z') but excluded_entities is
-    empty, the author named an exclusion intent without telling DeepSearch
+    language ('exclude X', 'ignore Y', "don't include Z") but excluded_entities
+    is empty, the author named an exclusion intent without telling DeepSearch
     which entities to exclude.
     """
 
@@ -396,9 +407,7 @@ class ExclusionLanguageNeedsExcludedEntities:
             return []
 
         prose_fields = {
-            "objective": getattr(mission, "objective", None),
-            "background": getattr(mission, "background", None),
-            "focus": getattr(mission, "focus", None),
+            field_name: getattr(mission, field_name, None) for field_name in _EXCLUSION_PROSE_FIELDS
         }
         for field_name, text in prose_fields.items():
             if not isinstance(text, str):
@@ -420,6 +429,47 @@ class ExclusionLanguageNeedsExcludedEntities:
                     )
                 ]
         return []
+
+
+class WithoutMayMeanExclusion:
+    """Soft rule: a bare "without" in the objective, background or focus, with no
+    excluded_entities. The word usually describes a thing, so it refuses nothing.
+    It can also be how an author says what to leave out ("compare the vendors
+    without Acme Corp"), and the researcher is only told that through
+    excluded_entities, so the author is told the word was seen.
+
+    Quiet when the exclusion rule above already refuses the mission: the author
+    has to fill excluded_entities to get past that, which answers this as well.
+    """
+
+    name = "without-may-mean-exclusion"
+    severity = "warning"
+
+    def check(self, mission) -> list[LintViolation]:
+        if _list_or_none(getattr(mission, "excluded_entities", None)):
+            return []
+
+        prose = {
+            field_name: text
+            for field_name in _EXCLUSION_PROSE_FIELDS
+            if isinstance(text := getattr(mission, field_name, None), str)
+        }
+        if any(_EXCLUSION_LANGUAGE_RE.search(text) for text in prose.values()):
+            return []
+
+        return [
+            LintViolation(
+                rule=self.name,
+                field=field_name,
+                message=f"{field_name} says 'without' and excluded_entities is empty.",
+                suggestion=(
+                    "If that names something the research should leave out, list it in "
+                    "excluded_entities. If it only describes a thing, change nothing."
+                ),
+            )
+            for field_name, text in prose.items()
+            if _WITHOUT_RE.search(text)
+        ]
 
 
 class BroadObjectiveNeedsEntities:
@@ -500,6 +550,7 @@ DEFAULT_RULES: tuple[LintRule, ...] = (
     DistributivePhrasingNeedsEntities(),
     StructuralOutputNeedsShape(),
     ExclusionLanguageNeedsExcludedEntities(),
+    WithoutMayMeanExclusion(),
     BroadObjectiveNeedsEntities(),
     ProjectPrivateReference(),
 )

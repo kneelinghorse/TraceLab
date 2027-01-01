@@ -34,7 +34,7 @@ from app.schemas.report import (
 from app.services.document_policy import document_read_policy
 from app.services.ownership import default_workspace_id
 from app.services.report_citations import original_documents, readable_citations, readable_source_records
-from app.services.report_presentation import report_labels
+from app.services.report_presentation import report_labels, report_text
 from app.services.report_service import ReportService, get_report_service
 
 router = APIRouter()
@@ -70,7 +70,7 @@ def _build_report_detail(report, db: Session, user: AuthenticatedUser) -> Report
         **report_labels(db, user, [report])[report.id],
         id=report.id,
         title=report.title,
-        content=report.content,
+        content=report_text(db, user, report),
         citations=[CitationSchema(**c) for c in readable_citations(db, user, report)],
         citation_status="validated" if getattr(report, "citation_manifest", None) is not None else "legacy_unavailable",
         generation_provenance=getattr(report, "generation_provenance", None),
@@ -265,11 +265,11 @@ def export_report(
         media_type = "application/json"
         filename = f"{safe_title}.json"
     elif format == "txt":
-        content = f"{report.title}\n{'=' * len(report.title)}\n\n{report.content}"
+        content = f"{report.title}\n{'=' * len(report.title)}\n\n{report_text(db, current_user, report)}"
         media_type = "text/plain"
         filename = f"{safe_title}.txt"
     else:  # md
-        content = f"# {report.title}\n\n{report.content}"
+        content = f"# {report.title}\n\n{report_text(db, current_user, report)}"
         media_type = "text/markdown"
         filename = f"{safe_title}.md"
 

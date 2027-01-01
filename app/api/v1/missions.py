@@ -1050,6 +1050,14 @@ def promote_mission_report(
             raise ReportAlreadyPromotedError(
                 f"Mission {mission.mission_id} has already been promoted to document {existing_doc.id}"
             )
+        # Result documents written before August 2026 do not name their mission, so the
+        # mission's own list is checked as well. Promoting beside one would store and index
+        # the whole result a second time. The mission page hides its button by the same list.
+        if mission.result_document_ids:
+            raise ReportAlreadyPromotedError(
+                f"Mission {mission.mission_id} already has a result document "
+                f"({mission.result_document_ids[0]})"
+            )
 
         # Try to promote from report first, fall back to markdown
         if mission.result_report_id:

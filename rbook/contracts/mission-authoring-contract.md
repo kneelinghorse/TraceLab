@@ -122,6 +122,16 @@ returns `warnings`, and the npm MCP submit response preserves that array (includ
 unknown future rules). The production-dark Python MCP also returns soft warnings;
 its existing hard-gate behavior is unchanged. No authored-field mapping changes.
 
+Two rules read the objective, background and focus for what the author wants left
+out (S69-INBOX, 2027-01-01). They do not read success criteria, deliverables or
+constraints. `exclusion-language-needs-excluded-entities` refuses a submission that
+says "exclude", "ignore", "don't include" or "do not include" while
+`excluded_entities` is empty. The bare word "without" no longer refuses anything:
+it mostly describes a thing ("records described without a date"). It raises the
+warning `without-may-mean-exclusion` on each of the three fields that says it,
+when `excluded_entities` is empty and the first rule has not already refused the
+mission. The warning travels the same way as `project-private-reference`.
+
 A failed preview or submit keeps the saved draft ID and a link to it. Before
 retrying a saved draft, the UI re-reads its state; it never resets an already
 queued or terminal run. Re-run opens a new-ID authoring form with only authored
