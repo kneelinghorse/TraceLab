@@ -248,6 +248,13 @@ Step 3's URL match means switching `TRACELAB_API_URL` between (e.g.) prod
 and a local dev server forces a fresh login per environment — credentials
 never leak across deployments.
 
+Every API request names the package, its version and the operating system in
+its `User-Agent`, for example `tracelab-mcp/2.2.2 (darwin)`, so the server's
+request log shows which version a session runs. It says nothing about the
+machine. The device sign-in is the one exception: it also sends the machine's
+name, which the approval page shows so you can tell which install you are
+approving.
+
 ---
 
 ## Tools
@@ -585,6 +592,10 @@ and skip the interactive flow.
 ---
 
 ## Development
+
+Working on the package needs Node 22.12 or newer (or 20.19 on the 20 line),
+which is what its test runner asks for. The published package runs on Node 18
+and newer.
 
 Build:
 

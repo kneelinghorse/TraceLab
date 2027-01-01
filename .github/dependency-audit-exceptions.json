@@ -1,4 +1,13 @@
 {
   "about": "Advisories the dependency watch leaves in place for now. Each entry names one advisory in one package in one scope (python, or npm:<lockfile folder>), with a reason and a re-check date. The watch turns red the day after recheck_by. See scripts/dependency_watch.py.",
-  "exceptions": []
+  "exceptions": [
+    {
+      "id": "GHSA-mrhx-c7xc-m3w5",
+      "package": "zod",
+      "scope": "npm:packages/tracelab-mcp",
+      "reason": "The fixed release is a new major version of the library, and the package does not behave the same on it: it refuses ids that 2.2.x accepts and words its input errors differently. The upgrade ships in @aquex/tracelab-mcp 3.0.0, the package's next breaking release, and this entry goes when that is published.",
+      "added": "2027-01-01",
+      "recheck_by": "2027-02-15"
+    }
+  ]
 }

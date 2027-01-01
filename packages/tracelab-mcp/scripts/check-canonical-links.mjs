@@ -11,6 +11,10 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 const root = fileURLToPath(new URL('../', import.meta.url));
 const entrypoint = path.resolve(process.argv[2] ?? path.join(root, 'dist/index.js'));
 const web = 'https://tracelab.aquex.ai';
+// The package the entrypoint belongs to, which for an installed tarball is the installed copy.
+// Requests are compared with this exact string, so nothing else, such as a machine name, can ride in it.
+const packageVersion = JSON.parse(readFileSync(path.join(path.dirname(entrypoint), '..', 'package.json'), 'utf8')).version;
+const clientString = `tracelab-mcp/${packageVersion} (${process.platform})`;
 const ids = Object.fromEntries(['project', 'document', 'mission', 'report', 'collection', 'evidence', 'chunk', 'note'].map((kind, i) => [kind, `00000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`]));
 const archivedUrl = web + '/console/missions/ARCHIVED-1?q=original';
 const markdown = `# Authored evidence\n\n[Original reference](${archivedUrl})\n`;
@@ -105,7 +109,7 @@ const server = http.createServer(async (request, response) => {
   const requestUrl = new URL(request.url, 'http://localhost');
   const pathname = requestUrl.pathname.replace(/^\/api\/v1/, '');
   const key = request.method + ' ' + pathname;
-  calls.push({ key, query: requestUrl.search.slice(1), authenticated: request.headers['x-api-key'] === 'tl_contract_test', body: request.headers['content-type']?.includes('application/json') ? JSON.parse(Buffer.concat(chunks).toString() || 'null') : null });
+  calls.push({ key, userAgent: request.headers['user-agent'], query: requestUrl.search.slice(1), authenticated: request.headers['x-api-key'] === 'tl_contract_test', body: request.headers['content-type']?.includes('application/json') ? JSON.parse(Buffer.concat(chunks).toString() || 'null') : null });
   if (!routes.has(key)) { response.writeHead(405); response.end('Unexpected HTTP verb or route'); return; }
   const payload = routes.get(key);
   if (typeof payload === 'function') {
@@ -130,6 +134,7 @@ async function check(tool, args, expectedCalls, links, verify, expectedQueries) 
   assert.ok(!result.isError, `${tool}/${args.action}: ${JSON.stringify(result)}`);
   assert.deepEqual(calls.slice(start).map(call => call.key), expectedCalls);
   assert.ok(calls.slice(start).every(call => call.authenticated), 'Every HTTP request uses the MCP API-key credential');
+  assert.deepEqual([...new Set(calls.slice(start).map(call => call.userAgent))], [clientString], `${tool}/${args.action}: every HTTP request names the package and its version`);
   const value = args.action === 'export' ? result.content[0].text : JSON.parse(result.content[0].text);
   for (const [field, target] of Object.entries(links)) {
     const actual = field.split('.').reduce((node, key) => node?.[key], value);
@@ -264,7 +269,8 @@ try {
   await check('home', { action: 'activity_summary' }, ['GET /activity/summary'], {}, value => { assert.equal(value.new_total, 6); assert.equal(value.completed_missions_new, 1); assert.deepEqual(value.by_type, activitySummary.by_type); }, ['']);
   // MCP-6: ask keeps the answer and each citation's href, and adds the chunk's browser url.
   await check('search', { action: 'ask', project_id: ids.project, question: 'What does the research say?', max_tokens: 600 }, ['POST /search/ask'], { 'citations.0.url': `${web}${askHref}`, project_url: url('project') }, value => { assert.deepEqual(calls.at(-1).body, { project_id: ids.project, question: 'What does the research say?', max_tokens: 600 }); assert.equal(value.answer, markdown); assert.equal(value.citations[0].href, askHref); assert.equal(value.no_evidence, false); }, ['']);
-  console.log(JSON.stringify({ passed: checks.length, generatedLinks: checks.reduce((sum, row) => sum + row.links, 0), httpRequests: calls.length, checks }, null, 2));
+  assert.ok(calls.some(call => call.key === 'POST /documents/upload'), 'The upload, which builds its own headers, was exercised');
+  console.log(JSON.stringify({ clientString, passed: checks.length, generatedLinks: checks.reduce((sum, row) => sum + row.links, 0), httpRequests: calls.length, checks }, null, 2));
 } finally {
   await client.close();
   await transport.close();
