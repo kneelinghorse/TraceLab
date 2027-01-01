@@ -69,7 +69,7 @@ img, video, svg { max-width: 100%; }
 .app-nav-link { display: flex; align-items: center; gap: 0.75rem; min-height: 40px; padding: 0.55rem 0.75rem; border-radius: 0.6rem; color: var(--theme-text-secondary); font-size: 0.875rem; }
 .app-nav-link:hover { background: var(--theme-surface-subtle); color: var(--theme-text-primary); }
 .app-nav-link[aria-current='page'] { background: var(--theme-surface-subtle); color: var(--theme-text-accent); font-weight: 600; }
-.app-nav-group { margin: 1.1rem 0 0.4rem; padding: 0 0.75rem; color: var(--theme-text-muted); font-size: 0.65rem; font-weight: 600; letter-spacing: 0.11em; text-transform: uppercase; }
+.app-nav-admin { margin-top: 0.75rem; padding-top: 0.75rem; border-top: 1px solid var(--theme-border-subtle); }
 .app-mobile-menu { display: none; }
 .app-dialog { max-width: calc(100vw - 2rem); border: 1px solid var(--theme-border-strong); border-radius: 1rem; background: var(--theme-surface-canvas); color: var(--theme-text-primary); padding: 0; box-shadow: 0 20px 60px color-mix(in srgb, var(--theme-surface-backdrop) 25%, transparent); }
 .app-dialog::backdrop { background: color-mix(in srgb, var(--theme-surface-backdrop) 55%, transparent); }

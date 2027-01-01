@@ -2,7 +2,7 @@ import { useRouter } from "next/router";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import useSWR from "swr";
 
-import { NavigationIcon, navigationGroups } from "@/components/Navigation";
+import { NavigationIcon, allDestinations } from "@/components/Navigation";
 import { PageState } from "@/components/ui/PageState";
 import { PaginationBar } from "@/components/ui/PaginationBar";
 import { useAuth } from "@/contexts/AuthContext";
@@ -66,7 +66,8 @@ export function CommandPalette() {
   const { data, error, isLoading, mutate } = useSWR(open && userId && term && term === debounced ? ["palette-names", userId, term] : null, () => navigationApi.search(term));
   const saved = useSWR(open && userId ? ["palette-saved", userId] : null, () => savedSearchesApi.list());
   const groups = data?.groups?.filter(group => group.total > 0) ?? [];
-  const items = navigationGroups.filter(group => !group.admin || isAdmin).flatMap(group => group.items).filter(item => item.label.toLowerCase().includes(term.toLowerCase()));
+  // Search reaches every destination, whatever the sidebar lists.
+  const items = allDestinations(isAdmin).filter(item => item.label.toLowerCase().includes(term.toLowerCase()));
   const savedItems = saved.data?.items?.filter(entry => entry.name.toLowerCase().includes(term.toLowerCase())) ?? [];
 
   function close() { setOpen(false); dialog.current?.close(); }

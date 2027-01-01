@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 
 import { AuthGate } from "@/components/AuthGate";
 import { CommandPalette } from "@/components/CommandPalette";
-import { Navigation, NavigationIcon, activeNavigationItem, navigationGroups } from "@/components/Navigation";
+import { Navigation, NavigationIcon, activeNavigationItem, allDestinations } from "@/components/Navigation";
 import { ThemeSelect } from "@/components/ThemeSelect";
 import { useAuth } from "@/contexts/AuthContext";
 import { useRole } from "@/contexts/RoleContext";
@@ -28,8 +28,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const router = useRouter();
   const drawer = useRef<HTMLDialogElement>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const items = navigationGroups.filter((group) => !group.admin || isAdmin).flatMap((group) => group.items);
-  const active = activeNavigationItem(router.pathname, items);
+  // The toolbar names the page from every destination, not only those the sidebar lists.
+  const active = activeNavigationItem(router.pathname, allDestinations(isAdmin));
 
   useEffect(() => {
     const media = window.matchMedia("(min-width: 900px)");

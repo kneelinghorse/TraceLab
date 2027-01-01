@@ -21,6 +21,7 @@ import { AppShell } from "@/components/AppShell";
 import { ThemeProvider } from "@/contexts/ThemeContext";
 import { openCommandPalette } from "@/lib/command-palette";
 import migrations from "@/lib/route-migrations.json";
+import { writeShowEveryDestination } from "@/lib/sidebar";
 
 beforeEach(() => {
   localStorage.clear();
@@ -60,8 +61,7 @@ describe("the shared shell", () => {
     expect(within(nav).queryByRole("link", { name: "Queue" })).toBeNull();
     expect(within(nav).getByRole("link", { name: "Missions", exact: true }).getAttribute("aria-current")).toBe("page");
     expect(screen.getByRole("link", { name: "Skip to content" }).getAttribute("href")).toBe("#main-content");
-    expect(screen.getByRole("link", { name: "Saved searches" })).toBeTruthy();
-    expect(within(nav).getByRole("link", { name: "Relationships" }).getAttribute("href")).toBe("/graph");
+    expect(within(nav).getByRole("link", { name: "Projects" }).getAttribute("href")).toBe("/projects");
     // A retired or redirecting alias (such as /search since QA-2) is never a navigation target.
     const aliases = migrations.filter((row) => row.kind !== "page").map((row) => row.source);
     expect(within(nav).getAllByRole("link").map((link) => link.getAttribute("href")).filter((href) => aliases.includes(href ?? ""))).toEqual([]);
@@ -72,7 +72,7 @@ describe("the shared shell", () => {
     shell();
     const nav = screen.getByRole("navigation", { name: "Main navigation" });
     expect((await within(nav).findByRole("link", { name: "Missions, new results" })).getAttribute("href")).toBe("/missions");
-    expect(within(nav).getByRole("link", { name: "Evidence" }).getAttribute("href")).toBe("/evidence");
+    expect(within(nav).queryByRole("link", { name: "Evidence" })).toBeNull();
     expect(within(nav).getByRole("link", { name: "Reports", exact: true })).toBeTruthy();
     expect(within(screen.getByRole("banner")).queryByRole("link", { name: /Inbox/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Open navigation" }));
@@ -125,5 +125,134 @@ describe("the shared shell", () => {
     expect(screen.getByText("Sign in form")).toBeTruthy();
     expect(screen.queryByRole("navigation")).toBeNull();
     expect(screen.getByRole("combobox", { name: "Color theme" })).toBeTruthy();
+  });
+});
+
+const FIVE = ["Home", "Librarian", "Missions", "Reports", "Projects"];
+const OTHER = ["Documents", "Evidence", "Collections", "Relationships", "Saved searches"];
+const ADMIN = ["Users", "Spaces", "Observability"];
+const HREFS: Record<string, string> = {
+  Home: "/", Librarian: "/librarian", Missions: "/missions", Reports: "/reports", Projects: "/projects",
+  Documents: "/documents", Evidence: "/evidence", Collections: "/collections", Relationships: "/graph", "Saved searches": "/saved-searches",
+  Users: "/admin/users", Spaces: "/admin/spaces", Observability: "/admin/observability",
+};
+const sidebar = () => screen.getByRole("navigation", { name: "Main navigation" });
+const names = (within_: HTMLElement, role: "link" | "button" = "link") => within(within_).getAllByRole(role).map(node => node.textContent);
+const goTo = () => {
+  fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+  return within(screen.getByRole("dialog", { name: "Search and navigation" })).getByRole("region", { name: "Go to" });
+};
+
+describe("five places in the sidebar", () => {
+  it("lists the five places in order and prints nothing else", () => {
+    mocks.router.pathname = "/settings";
+    shell();
+    expect(names(sidebar())).toEqual(FIVE);
+    expect(within(sidebar()).getAllByRole("link").map(link => link.getAttribute("href"))).toEqual(FIVE.map(name => HREFS[name]));
+    // No group label is printed: the only text in the sidebar is the five names.
+    expect(sidebar().textContent).toBe(FIVE.join(""));
+    expect(sidebar().querySelectorAll(".app-nav-group")).toHaveLength(0);
+    expect(within(sidebar()).queryByRole("group")).toBeNull();
+  });
+
+  it("puts the admin pages after the five, grouped by name for a screen reader and by a rule for the eye", () => {
+    mocks.role.isAdmin = true;
+    mocks.router.pathname = "/settings";
+    shell();
+    expect(names(sidebar())).toEqual([...FIVE, ...ADMIN]);
+    const group = within(sidebar()).getByRole("group", { name: "Admin" });
+    expect(names(group)).toEqual(ADMIN);
+    expect(sidebar().textContent).toBe([...FIVE, ...ADMIN].join(""));
+    expect(sidebar().querySelectorAll(".app-nav-group")).toHaveLength(0);
+  });
+
+  it("brings all ten back, in the sidebar and the drawer, when the choice is on for this account", () => {
+    writeShowEveryDestination(true, "alice");
+    mocks.role.isAdmin = true;
+    shell();
+    expect(names(sidebar())).toEqual([...FIVE, ...OTHER, ...ADMIN]);
+    expect(within(sidebar()).getAllByRole("link").map(link => link.getAttribute("href"))).toEqual([...FIVE, ...OTHER, ...ADMIN].map(name => HREFS[name]));
+    expect(sidebar().textContent).toBe([...FIVE, ...OTHER, ...ADMIN].join(""));
+    expect(names(within(sidebar()).getByRole("group", { name: "Admin" }))).toEqual(ADMIN);
+    fireEvent.click(screen.getByRole("button", { name: "Open navigation" }));
+    const drawer = within(screen.getByRole("dialog", { name: "Navigation" })).getByRole("navigation", { name: "Main navigation" });
+    expect(names(drawer)).toEqual([...FIVE, ...OTHER, ...ADMIN]);
+  });
+
+  it("leaves another account in the same browser at five", () => {
+    writeShowEveryDestination(true, "bob");
+    shell();
+    expect(names(sidebar())).toEqual(FIVE);
+    fireEvent.click(screen.getByRole("button", { name: "Open navigation" }));
+    expect(names(within(screen.getByRole("dialog", { name: "Navigation" })).getByRole("navigation", { name: "Main navigation" }))).toEqual(FIVE);
+  });
+
+  it("follows the choice while the page is open, and a change made in another tab", () => {
+    shell();
+    expect(names(sidebar())).toEqual(FIVE);
+    act(() => writeShowEveryDestination(true, "alice"));
+    expect(names(sidebar())).toEqual([...FIVE, ...OTHER]);
+    act(() => writeShowEveryDestination(false, "alice"));
+    expect(names(sidebar())).toEqual(FIVE);
+    // Another tab writes the same browser storage; this tab hears a storage event.
+    act(() => { localStorage.setItem("tracelab.sidebar.v1:alice", "all"); window.dispatchEvent(new StorageEvent("storage", { key: "tracelab.sidebar.v1:alice" })); });
+    expect(names(sidebar())).toEqual([...FIVE, ...OTHER]);
+  });
+
+  it.each([
+    ["/", "Home"], ["/librarian", "Librarian"], ["/missions", "Missions"], ["/missions/[id]", "Missions"], ["/reports", "Reports"], ["/reports/[id]", "Reports"],
+    ["/projects", "Projects"], ["/projects/[id]", "Projects"], ["/documents", "Documents"], ["/documents/[id]", "Documents"], ["/documents/upload", "Documents"],
+    ["/evidence", "Evidence"], ["/evidence/[id]", "Evidence"], ["/collections", "Collections"], ["/collections/[id]", "Collections"], ["/collections/new", "Collections"],
+    ["/graph", "Relationships"], ["/saved-searches", "Saved searches"],
+  ])("names the page at %s as %s in the toolbar, whether or not the sidebar lists it", (pathname, title) => {
+    mocks.router.pathname = pathname;
+    shell();
+    expect(within(screen.getByRole("banner")).getByText(title, { exact: true })).toBeTruthy();
+    expect(within(screen.getByRole("banner")).queryByText("Workspace")).toBeNull();
+  });
+
+  it.each([["/admin/users", "Users"], ["/admin/spaces", "Spaces"], ["/admin/observability", "Observability"], ["/admin/corrections", "Observability"]])(
+    "names the admin page at %s as %s for an admin, and not for anyone else", (pathname, title) => {
+      mocks.router.pathname = pathname;
+      mocks.role.isAdmin = true;
+      const view = shell();
+      expect(within(screen.getByRole("banner")).getByText(title, { exact: true })).toBeTruthy();
+      view.unmount();
+      mocks.role.isAdmin = false;
+      shell();
+      expect(within(screen.getByRole("banner")).queryByText(title, { exact: true })).toBeNull();
+      expect(within(screen.getByRole("banner")).getByText("Workspace")).toBeTruthy();
+    });
+
+  it("marks no sidebar entry current on a page that left the sidebar, and marks it once the page is back", () => {
+    mocks.router.pathname = "/evidence/[id]";
+    shell();
+    const current = () => within(sidebar()).getAllByRole("link").filter(link => link.hasAttribute("aria-current")).map(link => link.textContent);
+    expect(current()).toEqual([]);
+    act(() => writeShowEveryDestination(true, "alice"));
+    expect(current()).toEqual(["Evidence"]);
+    expect(within(sidebar()).getByRole("link", { name: "Evidence" }).getAttribute("aria-current")).toBe("page");
+  });
+
+  it("offers all ten destinations in search whatever the sidebar shows, and the admin pages only to an admin", () => {
+    const view = shell();
+    expect(names(sidebar())).toEqual(FIVE);
+    const list = goTo();
+    expect(names(list, "button")).toEqual([...FIVE, ...OTHER]);
+    act(() => writeShowEveryDestination(true, "alice"));
+    expect(names(list, "button")).toEqual([...FIVE, ...OTHER]);
+    mocks.role.isAdmin = true;
+    view.rerender(<SWRConfig value={fresh}><ThemeProvider><AppShell><h1>Queue work</h1></AppShell></ThemeProvider></SWRConfig>);
+    expect(names(within(screen.getByRole("dialog", { name: "Search and navigation" })).getByRole("region", { name: "Go to" }), "button")).toEqual([...FIVE, ...OTHER, ...ADMIN]);
+  });
+
+  it.each(OTHER)("finds %s by part of its name and goes to its page, though the sidebar does not list it", (name) => {
+    shell();
+    expect(within(sidebar()).queryByRole("link", { name })).toBeNull();
+    const list = goTo();
+    fireEvent.change(screen.getByRole("textbox", { name: "Search research or find a section" }), { target: { value: name.slice(1, 6).toUpperCase() } });
+    expect(names(list, "button")).toContain(name);
+    fireEvent.click(within(list).getByRole("button", { name, exact: true }));
+    expect(mocks.router.push).toHaveBeenCalledWith(HREFS[name]);
   });
 });

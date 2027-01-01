@@ -58,5 +58,35 @@
     "destination": "/librarian",
     "kind": "redirect",
     "sprint": "59 (QA-2)"
+  },
+  {
+    "source": "/documents",
+    "destination": "/documents",
+    "kind": "page",
+    "sprint": "69 (S69-PLACES)"
+  },
+  {
+    "source": "/evidence",
+    "destination": "/evidence",
+    "kind": "page",
+    "sprint": "69 (S69-PLACES)"
+  },
+  {
+    "source": "/collections",
+    "destination": "/collections",
+    "kind": "page",
+    "sprint": "69 (S69-PLACES)"
+  },
+  {
+    "source": "/graph",
+    "destination": "/graph",
+    "kind": "page",
+    "sprint": "69 (S69-PLACES)"
+  },
+  {
+    "source": "/saved-searches",
+    "destination": "/saved-searches",
+    "kind": "page",
+    "sprint": "69 (S69-PLACES)"
   }
 ]

@@ -91,7 +91,8 @@ for (const theme of ["light", "dark"] as const) for (const width of [390, 1440])
     await expect(nav.getByRole("link", { name: "Missions, new results", exact: true })).toBeVisible();
     await expect(nav).not.toContainText(/\d/);
     await expect(nav.getByTestId("new-results-dot")).toHaveCount(1);
-    await expect(nav.getByRole("link", { name: "Evidence", exact: true })).toBeVisible();
+    // Evidence keeps its page and left the sidebar (S69-PLACES).
+    await expect(nav.getByRole("link", { name: "Evidence", exact: true })).toHaveCount(0);
     await expect(nav.getByRole("link", { name: "Reports", exact: true })).toBeVisible();
     await capture(page, info.outputPath("home-new.png"));
     if (width === 390) await page.keyboard.press("Escape");

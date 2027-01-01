@@ -123,9 +123,8 @@ for (const theme of ["light", "dark"] as const) for (const width of [1440, 390])
     await audit(page, info, "root-picker");
     await page.goto(`/graph?root=${byType.project.key}&depth=2`);
     await page.getByRole("region", { name: "Relationship list" }).waitFor();
-    if (width === 390) await page.getByRole("button", { name: "Open navigation" }).click();
-    await expect(page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Relationships" }).first()).toHaveAttribute("aria-current", "page");
-    if (width === 390) await page.keyboard.press("Escape");
+    // Relationships left the sidebar (S69-PLACES); the toolbar still names the page.
+    await expect(page.getByRole("banner")).toContainText("Relationships");
     const keys = await page.evaluate(() => ({
       diagram: [...document.querySelectorAll("[data-graph-node-key]")].map(n => n.getAttribute("data-graph-node-key")),
       list: [...document.querySelectorAll("[data-list-node-key]")].map(n => n.getAttribute("data-list-node-key")),
