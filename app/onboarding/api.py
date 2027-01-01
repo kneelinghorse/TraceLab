@@ -18,6 +18,7 @@ from fastapi import (
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
+from app.core.attribution import Writer, written_by
 from app.core.authorization import accessible_filter, authorize_or_403
 from app.core.config import settings
 from app.core.database import get_db
@@ -150,7 +151,7 @@ def register_document(
     mutable_payload.setdefault("file_size", path.stat().st_size)
     mutable_payload.setdefault("mime_type", _infer_mime_type(path))
 
-    document = Document(**mutable_payload)
+    document = Document(**mutable_payload, **written_by(Writer.of(user)))
     # Inherit owner/Space from the parent project (server-authoritative, never from
     # the payload) so the registered doc shares the project's visibility once
     # rbac_enabled flips (T48.4).

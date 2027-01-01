@@ -154,10 +154,12 @@ class TestMissionToolDefinitions:
             patch.object(missions, "get_db", return_value=iter([database])),
             patch.object(missions._mission_service, "create_mission") as create,
         ):
-            create.side_effect = lambda _db, data: _make_mission_mock(
+            create.side_effect = lambda _db, data, *, writer: _make_mission_mock(
                 expected_output_schema=data.expected_output_schema
             )
             asyncio.run(exercise())
+            # This server has no signed-in caller, so it records the writer as unknown.
+            assert create.call_args.kwargs == {"writer": None}
 
     def test_mission_tools_defined(self):
         """All mission tools are defined."""
@@ -928,7 +930,8 @@ def test_legacy_mcp_create_preserves_scope_and_url_only_references(monkeypatch):
     db = MagicMock()
     monkeypatch.setattr(missions, "get_db", lambda: iter([db]))
 
-    def create(session, data):
+    def create(session, data, *, writer):
+        assert writer is None
         captured.append(data)
         return _make_mission_mock(context=data.context, references=data.references)
 

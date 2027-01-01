@@ -29,6 +29,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import relationship
 
 from app.core.database import Base
+from app.models.mixins import WriterMixin
 from app.models.types import GUID, CrossDBJSON
 
 # Valid mission statuses
@@ -48,7 +49,7 @@ MISSION_STATUSES = frozenset(
 )
 
 
-class Mission(Base):
+class Mission(Base, WriterMixin):
     """Mission entity for DeepSearch integration and Mission Protocol workflows.
 
     A Mission represents a research task that can be executed by DeepSearch

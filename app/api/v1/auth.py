@@ -332,6 +332,7 @@ def list_api_keys(
                 key_prefix=k.key_prefix,
                 created_at=k.created_at,
                 last_used_at=k.last_used_at,
+                last_client=k.last_client,
                 expires_at=k.expires_at,
             )
             for k in keys

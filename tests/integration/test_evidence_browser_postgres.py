@@ -39,6 +39,7 @@ def test_postgres_browser_filters_before_count_and_page(db_session):
             ),
             owner_id=user.id,
             workspace_id=None,
+            writer=None,
         )
     db_session.query(LedgerEntry).filter(LedgerEntry.project_id == project.id).update(
         {"created_at": datetime(2026, 9, 12, 23, 59, 59)}
@@ -60,6 +61,7 @@ def test_postgres_browser_filters_before_count_and_page(db_session):
         ),
         owner_id=user.id,
         workspace_id=None,
+        writer=None,
     )
     args = dict(
         project_id=project.id,

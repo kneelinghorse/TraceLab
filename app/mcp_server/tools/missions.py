@@ -451,7 +451,8 @@ async def handle_create_mission(arguments: dict[str, Any]) -> list[TextContent]:
         # Get a database session
         db = next(get_db())
         try:
-            mission = _mission_service.create_mission(db, create_data)
+            # This server has no signed-in caller to name, so the writer is recorded as unknown.
+            mission = _mission_service.create_mission(db, create_data, writer=None)
             result = _serialize_mission(mission)
             return [TextContent(type="text", text=json.dumps(result, indent=2))]
         finally:

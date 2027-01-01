@@ -12,6 +12,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from app.core.attribution import Writer, written_by
 from app.models.document import Document
 from app.models.mission import Mission
 from app.models.report import Report
@@ -77,6 +78,7 @@ class ReportPromotionService:
         owner_id: UUID | None = None,
         workspace_id: UUID | None = None,
         content: str | None = None,
+        writer: Writer | None,
     ) -> Document:
         """Promote any project report through the canonical ingestion pipeline.
 
@@ -124,6 +126,7 @@ class ReportPromotionService:
             chunked=False,
             embedded=False,
             validation_status="pending",
+            **written_by(writer),
         )
         db.add(document)
         db.commit()
@@ -183,6 +186,8 @@ class ReportPromotionService:
         db: Session,
         mission: Mission,
         report: Report,
+        *,
+        writer: Writer | None,
     ) -> Document:
         """Promote a report to a searchable document.
 
@@ -228,6 +233,7 @@ class ReportPromotionService:
             status_details={"mission_id": mission.mission_id},
             # The server's own copy stores a shell; the mission's result is its text.
             content=mission_report_text(report, mission),
+            writer=writer,
         )
 
         current_doc_ids = list(mission.result_document_ids or [])
@@ -242,6 +248,8 @@ class ReportPromotionService:
         self,
         db: Session,
         mission: Mission,
+        *,
+        writer: Writer | None,
     ) -> Document:
         """Promote a mission's result_markdown directly to a searchable document.
 
@@ -311,6 +319,7 @@ class ReportPromotionService:
             chunked=False,
             embedded=False,
             validation_status="pending",
+            **written_by(writer),
         )
         db.add(document)
         db.commit()
@@ -393,6 +402,8 @@ def promote_mission_report(
     db: Session,
     mission: Mission,
     report: Report,
+    *,
+    writer: Writer | None,
 ) -> Document:
     """Convenience function for promoting a mission report.
 
@@ -405,4 +416,4 @@ def promote_mission_report(
         The created Document
     """
     service = get_report_promotion_service()
-    return service.promote_report(db, mission, report)
+    return service.promote_report(db, mission, report, writer=writer)

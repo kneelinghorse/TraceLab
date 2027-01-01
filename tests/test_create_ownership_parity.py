@@ -226,6 +226,7 @@ class TestBackgroundSiteWiring:
                 objective="Inherit ownership from the required parent project.",
                 success_criteria=["Mission ownership matches its project."],
             ),
+            writer=None,
         )
 
         assert str(mission.owner_id) == str(owner.id)
@@ -269,7 +270,7 @@ class TestBackgroundSiteWiring:
         mission = _make_mission(db_session, project)
 
         svc = ReportPromotionService(ingestion_service=_mock_ingestion())
-        doc = svc.promote_report(db_session, mission, report)
+        doc = svc.promote_report(db_session, mission, report, writer=None)
 
         assert str(doc.owner_id) == str(owner.id)
         assert str(doc.workspace_id) == str(ws_id)
@@ -281,7 +282,7 @@ class TestBackgroundSiteWiring:
         mission = _make_mission(db_session, project, result_markdown="# markdown body")
 
         svc = ReportPromotionService(ingestion_service=_mock_ingestion())
-        doc = svc.promote_markdown(db_session, mission)
+        doc = svc.promote_markdown(db_session, mission, writer=None)
 
         assert str(doc.owner_id) == str(owner.id)
         assert str(doc.workspace_id) == str(ws_id)

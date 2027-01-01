@@ -8,6 +8,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from app.core.attribution import Writer
 from app.models.mission import Mission
 from app.models.mission_protocol import MissionProtocolDraft
 from app.schemas.mission import MissionCreate, MissionUpdate
@@ -68,9 +69,11 @@ class MissionProtocolService:
             raise MissionNotFoundError(f"Mission {mission_id} not found")
         return mission
 
-    def create_mission(self, db: Session, payload: MissionCreate) -> Mission:
+    def create_mission(
+        self, db: Session, payload: MissionCreate, *, writer: Writer | None, author: str | None = None,
+    ) -> Mission:
         """Create a canonical Mission payload through the canonical service."""
-        mission = self.mission_service.create_mission(db, payload)
+        mission = self.mission_service.create_mission(db, payload, writer=writer, author=author)
         self._after_write(mission.id)
         return mission
 
@@ -81,6 +84,8 @@ class MissionProtocolService:
         project_id: UUID,
         draft: MissionProtocolDraft | dict[str, Any],
         requested_status: str | None = None,
+        writer: Writer | None,
+        author: str | None = None,
     ) -> Mission:
         """Validate a legacy Mission Protocol draft and map it to canonical fields.
 
@@ -104,6 +109,8 @@ class MissionProtocolService:
                 draft=protocol,
                 status=self._canonical_status(protocol_status),
             ),
+            writer=writer,
+            author=author,
         )
         mission.execution_metadata = self._quality_metadata(
             mission.execution_metadata,
@@ -176,6 +183,8 @@ class MissionProtocolService:
         project_id: UUID,
         yaml_text: str,
         promote_to_complete: bool = False,
+        writer: Writer | None,
+        author: str | None = None,
     ) -> Mission:
         payload = load_mission_yaml(yaml_text, promote=promote_to_complete)
         draft = MissionProtocolDraft.model_validate(payload.model_dump())
@@ -184,6 +193,8 @@ class MissionProtocolService:
             project_id=project_id,
             draft=draft,
             requested_status=draft.status,
+            writer=writer,
+            author=author,
         )
 
     def export_mission_yaml(self, db: Session, mission_id: UUID) -> str:

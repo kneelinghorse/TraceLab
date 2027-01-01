@@ -309,6 +309,7 @@ class TestMissionServiceEventEmission:
                 success_criteria=["emits events"],
                 status="draft",
             ),
+            writer=None,
         )
 
         bus = get_mission_event_bus()

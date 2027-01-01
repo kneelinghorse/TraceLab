@@ -9,10 +9,11 @@ from sqlalchemy import CheckConstraint, Column, DateTime, ForeignKey, Index, Int
 from sqlalchemy.orm import relationship
 
 from app.core.database import Base
+from app.models.mixins import WriterMixin
 from app.models.types import GUID, CrossDBJSON
 
 
-class Report(Base):
+class Report(Base, WriterMixin):
     """A persisted synthesis output - the knowledge artifacts TraceLab generates."""
 
     __tablename__ = "reports"

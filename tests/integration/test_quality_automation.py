@@ -138,6 +138,7 @@ def test_mission_updates_trigger_quality_automation(db_session, project):
         db_session,
         project_id=project.id,
         draft=mission_payload,
+        writer=None,
     )
 
     db_session.expire_all()
@@ -169,6 +170,7 @@ def test_quality_automation_api_run_and_history(
         db_session,
         project_id=project.id,
         draft=payload,
+        writer=None,
     )
     mission_id = mission.id
     baseline_ids = {

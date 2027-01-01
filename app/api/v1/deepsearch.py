@@ -9,8 +9,10 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
+from app.core.attribution import Writer
 from app.core.config import settings
 from app.core.database import get_db
+from app.core.security import AuthenticatedUser, require_authenticated_user
 from app.models.mission_protocol import MissionProtocolDraft
 from app.models.project import Project
 from app.schemas.deepsearch import (
@@ -45,6 +47,7 @@ _auto_linker = EvidenceAutoLinkingService()
 )
 def ingest_deepsearch_payload(
     payload: DeepSearchIngestRequest,
+    current_user: AuthenticatedUser = Depends(require_authenticated_user),
     db: Session = Depends(get_db),
 ) -> DeepSearchIngestResponse:
     """Accept MissionProtocolComplete JSON payloads from DeepSearch agents."""
@@ -72,6 +75,8 @@ def ingest_deepsearch_payload(
             project_id=project.id,
             draft=draft_payload,
             requested_status=mission_payload.status,
+            writer=Writer.of(current_user),
+            author=current_user.display_name,
         )
     except MissionProtocolServiceError as exc:  # pragma: no cover - defensive
         raise HTTPException(

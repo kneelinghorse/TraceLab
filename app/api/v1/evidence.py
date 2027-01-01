@@ -8,6 +8,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from sqlalchemy.orm import Session
 
+from app.core.attribution import Writer
 from app.core.authorization import (
     accessible_project_ids,
     authorize_or_403,
@@ -166,6 +167,7 @@ def capture_evidence(
         request,
         owner_id=current_user.user_id,
         workspace_id=project.workspace_id,
+        writer=Writer.of(current_user),
     )
     return CaptureResponse(entries=entries, count=len(entries))
 
@@ -328,6 +330,7 @@ def promote_evidence(
             owner_id=current_user.user_id,
             workspace_id=project.workspace_id,
             created_by=current_user.email,
+            writer=Writer.of(current_user),
         )
     except ReportPromotionError as exc:
         raise HTTPException(

@@ -385,7 +385,7 @@ def test_a_report_two_missions_link_to_is_promoted_with_its_own_missions_text(
 
     assert mission_report_text(report, run) == RESULT
     assert mission_report_text(report, other) == SHELL
-    assert ReportPromotionService().promote_report(db_session, other, report).content == SHELL
+    assert ReportPromotionService().promote_report(db_session, other, report, writer=None).content == SHELL
 
 
 # ---------------------------------------------------------------------------
@@ -409,7 +409,7 @@ def test_promoting_a_mission_report_indexes_the_result_text(mock_class, db_sessi
     run = mission(db_session, "completed", result_markdown=RESULT, project_id=project.id)
     report = _server_copy(db_session, run)
 
-    document = ReportPromotionService().promote_report(db_session, run, report)
+    document = ReportPromotionService().promote_report(db_session, run, report, writer=None)
 
     assert document.content == RESULT
     assert document.file_size == len(RESULT.encode("utf-8"))
@@ -427,7 +427,7 @@ def test_promoting_a_report_linked_by_hand_indexes_its_own_text(mock_class, db_s
     run = mission(db_session, "completed", result_markdown=RESULT, project_id=project.id)
     report = _linked_by_hand(db_session, run)
 
-    document = ReportPromotionService().promote_report(db_session, run, report)
+    document = ReportPromotionService().promote_report(db_session, run, report, writer=None)
 
     assert document.content == OWN_TEXT
     assert ingestion.process_document.call_args.kwargs["file_content"] == OWN_TEXT.encode("utf-8")
@@ -536,7 +536,7 @@ def test_an_empty_server_copy_is_promoted_from_the_result_text(mock_class, db_se
     report.content = ""
     db_session.commit()
 
-    assert ReportPromotionService().promote_report(db_session, run, report).content == RESULT
+    assert ReportPromotionService().promote_report(db_session, run, report, writer=None).content == RESULT
 
 
 def test_a_report_with_no_text_at_all_is_still_refused(db_session):
@@ -549,5 +549,5 @@ def test_a_report_with_no_text_at_all_is_still_refused(db_session):
     db_session.commit()
 
     with pytest.raises(ReportPromotionError, match="no content"):
-        ReportPromotionService().promote_report(db_session, run, report)
+        ReportPromotionService().promote_report(db_session, run, report, writer=None)
     assert db_session.query(Document).filter(Document.source_report_id == report.id).count() == 0

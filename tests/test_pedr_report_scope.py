@@ -542,6 +542,7 @@ def test_scoped_collection_report_snapshots_only_cache_hit_effective_chunks(
         title="Mixed collection report",
         collection_id=collection.id,
         accessible_project_ids=[allowed_project.id],
+        writer=None,
     )
 
     sources = (
@@ -573,6 +574,7 @@ def test_scoped_direct_report_snapshots_only_effective_chunks(db_session):
         title="Direct report",
         chunk_ids=[allowed_chunk_id, foreign_chunk_id],
         accessible_project_ids=[allowed_project.id],
+        writer=None,
     )
 
     sources = (
@@ -588,7 +590,7 @@ def test_empty_scope_refuses_report_without_synthesis_provider(db_session):
     synthesis = _RecordingSynthesis({})
     service = ReportService(session_factory=SessionLocal, synthesis_service=synthesis)
     with pytest.raises(ValueError, match="citation"):
-        service.create_report(title="Empty report", chunk_ids=[uuid4()], accessible_project_ids=[])
+        service.create_report(title="Empty report", chunk_ids=[uuid4()], accessible_project_ids=[], writer=None)
     assert synthesis.calls == []
     assert db_session.query(Report).count() == 0
 
@@ -620,6 +622,7 @@ def test_all_foreign_report_skips_provider_and_cache(db_session):
             title="All foreign",
             chunk_ids=[foreign_chunk.id],
             accessible_project_ids=[allowed_project.id],
+            writer=None,
         )
 
     client.chat.completions.create.assert_not_called()
@@ -652,6 +655,7 @@ def test_none_scope_keeps_legacy_collection_snapshot_and_call_shape(db_session):
     report, _citations = service.create_report(
         title="Legacy report",
         collection_id=collection.id,
+        writer=None,
     )
 
     assert "accessible_project_ids" not in synthesis.calls[0]

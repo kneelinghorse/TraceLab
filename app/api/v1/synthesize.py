@@ -10,6 +10,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
+from app.core.attribution import Writer, written_by
 from app.core.authorization import accessible_project_ids, authorize_or_403
 from app.core.database import SessionLocal, get_db
 from app.core.security import AuthenticatedUser, require_authenticated_user
@@ -58,6 +59,7 @@ def _create_report_from_synthesis(
     document_filter=None,
     project_scope: list[UUID] | None = None,
     source_user: AuthenticatedUser | None = None,
+    writer: Writer | None,
 ) -> UUID:
     """Create a Report record from synthesis results.
 
@@ -92,6 +94,7 @@ def _create_report_from_synthesis(
             workspace_id=default_workspace_id(session),
             citation_manifest=manifest,
             generation_provenance=generation_provenance(synthesis_result, owner_id),
+            **written_by(writer),
         )
         session.add(report)
         session.flush()  # Get report.id
@@ -267,6 +270,7 @@ def synthesize(
                 ],
                 project_id=request.project_id,
                 owner_id=current_user.user_id,
+                writer=Writer.of(current_user),
                 synthesis_result=result,
                 document_filter=document_scope,
                 project_scope=project_scope,

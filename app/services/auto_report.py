@@ -14,6 +14,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from app.core.attribution import SERVER_WRITER, written_by
 from app.models.chunk import DocumentChunk
 from app.models.mission import Mission
 from app.models.report import Report, ReportSource
@@ -355,6 +356,8 @@ def create_report_from_protocol(
         status="draft",
         tokens_used=0,  # Not from synthesis
         chunk_count=0,  # Will update after linking sources
+        # No caller asked for this row: the server writes it when the mission finishes.
+        **written_by(SERVER_WRITER),
     )
     db.add(report)
     db.flush()  # Get report.id

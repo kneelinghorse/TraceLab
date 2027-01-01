@@ -13,6 +13,7 @@ from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.attribution import Writer, written_by
 from app.core.authorization import authorize_or_403
 from app.core.config import settings
 from app.core.security import AuthenticatedUser
@@ -169,7 +170,9 @@ def draft_report(db: Session, user: AuthenticatedUser, project: Project, request
         "input_chunk_ids": selected, "input_characters": sum(len(item["text"]) for item in supplied), "usage": reply.usage}
 
 
-def accept_report(db: Session, user: AuthenticatedUser, project: Project, request: ReportAcceptRequest) -> dict:
+def accept_report(
+    db: Session, user: AuthenticatedUser, project: Project, request: ReportAcceptRequest, *, writer: Writer | None,
+) -> dict:
     proposal = _decode(request.proposal_token, user, project, REPORT_AUDIENCE)
     user = _current_user(db, user)
     project = _fresh_project(db, user, project.id, "create", lock=True)
@@ -192,7 +195,7 @@ def accept_report(db: Session, user: AuthenticatedUser, project: Project, reques
     try:
         receipt.save_response(request_payload=fingerprint, response_payload=response, status_code=200)
         report = Report(id=identity, project_id=project.id, owner_id=user.user_id, workspace_id=default_workspace_id(db),
-                        origin="librarian",
+                        origin="librarian", **written_by(writer),
                         title=proposal["title"], prompt=proposal["prompt"], report_type=proposal["format"], status="draft",
                         content=proposal["content"], content_hash=hashlib.sha256(proposal["content"].encode("utf-8")).hexdigest(),
                         tokens_used=proposal["tokens_used"], chunk_count=len(proposal["inputs"]), citation_manifest=manifest,

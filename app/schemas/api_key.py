@@ -46,6 +46,7 @@ class APIKeyInfo(BaseModel):
     )
     created_at: datetime
     last_used_at: datetime | None
+    last_client: str | None = None
     expires_at: datetime | None
 
     class Config:

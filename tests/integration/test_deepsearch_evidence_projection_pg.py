@@ -97,6 +97,7 @@ def test_concurrent_identical_triggers_create_one_batch_and_one_entry_set(pg_eng
                 db,
                 mission_id,
                 job_id,
+                writer=None,
             )
         finally:
             db.close()
@@ -204,6 +205,7 @@ def test_mission_hard_delete_cancels_delivery_but_retains_projected_evidence(
             db,
             mission_id,
             job_id,
+            writer=None,
         )
         assert result.status == "captured"
         db.add(

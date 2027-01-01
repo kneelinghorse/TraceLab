@@ -4,6 +4,8 @@ from datetime import datetime
 
 from sqlalchemy import Column, DateTime, String
 
+from app.models.types import GUID
+
 
 class SoftDeleteMixin:
     """Mixin that adds soft delete capability to models.
@@ -49,3 +51,12 @@ class SoftDeleteMixin:
     def is_deleted(self) -> bool:
         """Check if this record has been soft-deleted."""
         return self.deleted_at is not None
+
+
+class WriterMixin:
+    """How the row came to be written."""
+
+    writer_kind = Column(String(16), nullable=True)
+    writer_key_id = Column(GUID(), nullable=True)
+    writer_key_name = Column(String(255), nullable=True)
+    writer_client = Column(String(200), nullable=True)

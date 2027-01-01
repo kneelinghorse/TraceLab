@@ -12,6 +12,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session, joinedload
 
+from app.core.attribution import Writer, written_by
 from app.core.mission_events import emit_mission_status_change
 from app.models.mission import MISSION_STATUSES, Mission
 from app.schemas.mission import MissionCreate, MissionUpdate
@@ -82,6 +83,11 @@ def validate_mission_submission_state(mission: Mission) -> None:
                 "Create a new mission ID instead of resetting a prior execution in place."
             ),
         )
+
+
+def _author(name: str | None) -> str | None:
+    """A caller's name cut to what ``missions.created_by`` holds, or nothing."""
+    return (name or "").strip()[: Mission.created_by.type.length] or None
 
 
 class MissionService:
@@ -205,12 +211,22 @@ class MissionService:
             )
         return mission
 
-    def create_mission(self, db: Session, data: MissionCreate) -> Mission:
+    def create_mission(
+        self,
+        db: Session,
+        data: MissionCreate,
+        *,
+        writer: Writer | None,
+        author: str | None = None,
+    ) -> Mission:
         """Create a new mission.
 
         Args:
             db: Database session
             data: Mission creation payload
+            writer: How the mission came to be written; ``None`` when that is not known
+            author: The signed-in caller's name, kept as ``created_by`` when the
+                payload names nobody
 
         Returns:
             The created Mission instance
@@ -235,7 +251,7 @@ class MissionService:
             mission_metadata=data.metadata
             or {},  # Schema uses 'metadata', model uses 'mission_metadata'
             status=data.status or "draft",
-            created_by=data.created_by,
+            created_by=data.created_by if (data.created_by or "").strip() else _author(author),
             # Authoring fields (T40.1/T40.2) — nullable; pass through as-is.
             background=data.background,
             focus=data.focus,
@@ -249,6 +265,7 @@ class MissionService:
             max_loops=data.max_loops,
             min_loops=data.min_loops,
             constraints=data.constraints,
+            **written_by(writer),
         )
 
         # Set queued_at if status is queued
