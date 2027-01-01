@@ -4,13 +4,19 @@
 
 - Security fixes, with no change to the tools. The MCP SDK and the libraries it
   brings in move to their patched releases, and the package now requires SDK
-  1.32.0 or newer, so a fresh install cannot resolve an older one.
-- One fix is not in this release. The advisory on zod (GHSA-mrhx-c7xc-m3w5) is
-  fixed only in zod 4, and on zod 4 the package refuses some ids that 2.2.x
-  accepts and words its input errors differently. That upgrade ships in 3.0.0.
+  1.32.0 or newer and zod 4.6.6 or newer, so a fresh install cannot resolve an
+  older one.
+- zod moves to 4.x, where the advisory GHSA-mrhx-c7xc-m3w5 is fixed, so a fresh
+  install no longer carries it and the MCP SDK checks protocol messages with the
+  fixed code. The package's own input checks stay on zod's version-3 interface
+  (`zod/v3`), which 4.x still ships, so ids and input errors are exactly as in
+  2.2.1. That interface does not have the fix: a list far over its size limit
+  is still checked item by item before it is refused. Only the local MCP client
+  can send one. The checks move to the fixed interface in 3.0.0, which rewords
+  input errors.
 - Every API request now says which package version sent it: the `User-Agent` is
   `tracelab-mcp/<version> (<platform>)`, on uploads too. It says nothing about
-  the machine. The one-time device sign-in is unchanged: it still sends the
+  the machine. Device sign-in is unchanged: its requests still send the
   machine's name, which the approval page shows.
 - Still runs on Node 18 and newer, checked from an installed copy on Node 18,
   20, 22 and 24. On Node 18, npm picks an older release of one of the SDK's

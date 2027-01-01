@@ -1,8 +1,9 @@
 // Exercise the actual stdio entrypoint and HTTP verbs, including from an installed tarball.
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -123,7 +124,12 @@ const server = http.createServer(async (request, response) => {
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const api = `http://127.0.0.1:${server.address().port}`;
-const transport = new StdioClientTransport({ command: process.execPath, args: [entrypoint], env: { TRACELAB_API_URL: api, TRACELAB_FRONTEND_URL: web, TRACELAB_API_KEY: 'tl_contract_test' }, stderr: 'pipe' });
+// The server is started from a folder that holds another project's package.json, with npm's
+// version variables set as `npm run` would set them there. Neither may reach the client string:
+// the version in it is the installed package's own.
+const decoyFolder = mkdtempSync(path.join(os.tmpdir(), 'tracelab-mcp-check-'));
+writeFileSync(path.join(decoyFolder, 'package.json'), JSON.stringify({ name: 'decoy-app', version: '9.9.9-decoy' }));
+const transport = new StdioClientTransport({ command: process.execPath, args: [entrypoint], cwd: decoyFolder, env: { TRACELAB_API_URL: api, TRACELAB_FRONTEND_URL: web, TRACELAB_API_KEY: 'tl_contract_test', npm_package_name: 'decoy-app', npm_package_version: '9.9.9-decoy' }, stderr: 'pipe' });
 transport.stderr?.on('data', () => {});
 const client = new Client({ name: 'canonical-link-contract', version: '1.0.0' });
 const checks = [];
@@ -275,4 +281,5 @@ try {
   await client.close();
   await transport.close();
   await new Promise(resolve => server.close(resolve));
+  rmSync(decoyFolder, { recursive: true, force: true });
 }
