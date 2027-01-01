@@ -41,7 +41,7 @@ status. The Sprint 03 "Mission Protocol UI" notes this page replaces are in git 
 
 `_app.tsx` mounts `AuthProvider`, `RoleProvider`, `ThemeProvider` and `AppShell`; `_document.tsx`
 carries the theme bootstrap. Legacy routes redirect: `frontend/src/lib/route-migrations.json`
-(ten rows: one page, two live redirects, seven retired aliases) feeds `redirects()` in `frontend/next.config.ts`, and the canonical map is the
+(fifteen rows: six pages, two live redirects, seven retired aliases) feeds `redirects()` in `frontend/next.config.ts`, and the canonical map is the
 roadmap's Route Migration Map section. Redirects are covered by `frontend/tests/e2e/route-migration.spec.ts`.
 `/missions/queue` is retired: `missions/queue.tsx` deliberately returns 404 so
 `missions/[id].tsx` cannot interpret `queue` as a mission ID. Keep this tombstone
@@ -61,14 +61,24 @@ and the route-migration map together.
   preserve the session; a delayed rejection for a previous token cannot clear a newer login.
 - **Role channel.** `frontend/src/contexts/RoleContext.tsx` reads the role from a live
   `GET /api/v1/auth/me` only, never from the token or stored auth; `components/RequireAdmin.tsx` fails
-  closed and admin navigation groups are filtered by `useRole().isAdmin`.
+  closed and the admin pages are listed only when `useRole().isAdmin`.
+- **Sidebar.** `Navigation.tsx` holds three lists: `sidebarPlaces` (Home, Librarian, Missions, Reports,
+  Projects), `otherDestinations` (Documents, Evidence, Collections, Relationships, Saved searches) and
+  `adminDestinations`. The sidebar and the drawer list the five places, then the admin pages after a rule,
+  with no printed group labels; the admin pages are a `role="group"` named "Admin" for assistive technology.
+  "Show every destination in the sidebar" on Settings (Appearance) adds the other five. That choice is read
+  through `lib/hooks/useSidebarChoice.ts` over `lib/sidebar.ts` and kept per user in this browser
+  (`tracelab.sidebar.v1:<user id>`), the way the theme is. The toolbar's page name and the palette's
+  "Go to" list come from `allDestinations`, so they cover every destination whatever the sidebar lists. The five
+  pages that left the sidebar are `page` rows in the route-migration map, so the production smoke checks
+  that each still answers at its address (Sprint 69, S69-PLACES, decision #667).
 - **Themes.** `components/ThemeSelect.tsx` and `contexts/ThemeContext.tsx` over `lib/theme.ts` offer
   System, Light and Dark, persisted per user (`tracelab.theme.v1:<user id>`) and applied through
   `data-theme` with semantic tokens only: no fixed palette classes and no `dark:` utilities, enforced by
   `frontend/scripts/check-token-colors.mjs`. High contrast is deferred to THEME-2 in Sprint 54.
 - **Command palette.** ⌘K / Ctrl-K opens `CommandPalette.tsx`: name lookup through
   `lib/api/navigation.ts` (`GET /api/v1/navigation/search`), saved searches, and role-filtered
-  "Go to" entries derived from `navigationGroups`. With an empty query, Actions offers
+  "Go to" entries from `allDestinations`, which is every destination and not only the sidebar's. With an empty query, Actions offers
   Plan a mission, New project, New collection and Upload documents. Enter searches research in the
   Librarian's chunk list (`/librarian?q=`); a saved search opens `/librarian?saved=<id>`. Recent searches
   left with the Search page in QA-2: the chunk list records no search history.
@@ -114,7 +124,8 @@ pages render not-found as a distinct state), `PaginationBar`, `StatusBadge`, `Ta
   Evidence tab call `markEvidenceSeen` (`PUT /api/v1/activity/viewed/evidence`, scoped by project, mission
   and session) so a 300-entry run never needs paging through (Sprint 58, BADGE-1, decision #528).
   `GET /api/v1/activity/summary` feeds the
-  sidebar badges on Missions, Evidence and Reports, named "Missions, N new" and hidden at zero. The mission
+  sidebar's one signal: a dot on Missions, named "Missions, new results", while a recently completed mission
+  is unseen. The sidebar shows no counts (decision #627). The mission
   dashboards, saved views, priority inbox and "Mark reviewed" from Sprint 52 were removed; `/inbox`
   redirects to Home.
 - Home, the evidence browser, project bundles, collection context and saved searches shipped in

@@ -3,37 +3,40 @@ import { useRouter } from "next/router";
 
 import { useRole } from "@/contexts/RoleContext";
 import { useActivitySummary } from "@/lib/hooks/useActivitySummary";
+import { useSidebarChoice } from "@/lib/hooks/useSidebarChoice";
 
 export type NavigationItem = { label: string; href: string; icon: string };
-export const navigationGroups: { label: string; admin?: boolean; items: NavigationItem[] }[] = [
-  { label: "", items: [
-    { label: "Home", href: "/", icon: "home" },
-    { label: "Projects", href: "/projects", icon: "folder" },
-    { label: "Librarian", href: "/librarian", icon: "librarian" },
-  ] },
-  { label: "Data", items: [
-    { label: "Documents", href: "/documents", icon: "document" },
-    { label: "Evidence", href: "/evidence", icon: "evidence" },
-  ] },
-  { label: "Context", items: [
-    { label: "Collections", href: "/collections", icon: "collection" },
-  ] },
-  { label: "Jobs", items: [
-    { label: "Missions", href: "/missions", icon: "mission" },
-  ] },
-  { label: "Synthesis", items: [
-    { label: "Reports", href: "/reports", icon: "report" },
-  ] },
-  { label: "Discover", items: [
-    { label: "Relationships", href: "/graph", icon: "graph" },
-    { label: "Saved searches", href: "/saved-searches", icon: "bookmark" },
-  ] },
-  { label: "Admin", admin: true, items: [
-    { label: "Users", href: "/admin/users", icon: "users" },
-    { label: "Spaces", href: "/admin/spaces", icon: "spaces" },
-    { label: "Observability", href: "/admin/observability", icon: "activity" },
-  ] },
+
+/** The five places the sidebar shows (decision #667). */
+export const sidebarPlaces: NavigationItem[] = [
+  { label: "Home", href: "/", icon: "home" },
+  { label: "Librarian", href: "/librarian", icon: "librarian" },
+  { label: "Missions", href: "/missions", icon: "mission" },
+  { label: "Reports", href: "/reports", icon: "report" },
+  { label: "Projects", href: "/projects", icon: "folder" },
 ];
+/** Pages the sidebar lists only when Settings says to. Search and the toolbar title always know them. */
+export const otherDestinations: NavigationItem[] = [
+  { label: "Documents", href: "/documents", icon: "document" },
+  { label: "Evidence", href: "/evidence", icon: "evidence" },
+  { label: "Collections", href: "/collections", icon: "collection" },
+  { label: "Relationships", href: "/graph", icon: "graph" },
+  { label: "Saved searches", href: "/saved-searches", icon: "bookmark" },
+];
+export const adminDestinations: NavigationItem[] = [
+  { label: "Users", href: "/admin/users", icon: "users" },
+  { label: "Spaces", href: "/admin/spaces", icon: "spaces" },
+  { label: "Observability", href: "/admin/observability", icon: "activity" },
+];
+
+/** What the sidebar lists before the admin pages: the five places, or all ten. */
+export function sidebarDestinations(showEvery: boolean): NavigationItem[] {
+  return showEvery ? [...sidebarPlaces, ...otherDestinations] : sidebarPlaces;
+}
+/** Every page search can go to and the toolbar can name, whatever the sidebar lists. */
+export function allDestinations(isAdmin: boolean): NavigationItem[] {
+  return [...sidebarPlaces, ...otherDestinations, ...(isAdmin ? adminDestinations : [])];
+}
 
 const iconPaths: Record<string, string> = {
   home: "M3 10 12 3l9 7M5 9v12h5v-7h4v7h5V9",
@@ -67,22 +70,21 @@ export function activeNavigationItem(path: string, items: NavigationItem[]) {
 export function Navigation({ onNavigate }: { onNavigate?: () => void }) {
   const { pathname } = useRouter();
   const { isAdmin } = useRole();
+  const { showEvery } = useSidebarChoice();
   const { data: summary } = useActivitySummary();
   const newResults = (summary?.completed_missions_new ?? 0) > 0;
-  const groups = navigationGroups.filter((group) => !group.admin || isAdmin);
-  const active = activeNavigationItem(pathname, groups.flatMap((group) => group.items));
+  const places = sidebarDestinations(showEvery);
+  const active = activeNavigationItem(pathname, isAdmin ? [...places, ...adminDestinations] : places);
+  const link = (item: NavigationItem) => (
+    <Link key={item.href} href={item.href} className="app-nav-link" aria-current={active?.href === item.href ? "page" : undefined} aria-label={item.href === "/missions" && newResults ? "Missions, new results" : undefined} onClick={onNavigate}>
+      <NavigationIcon name={item.icon} /><span>{item.label}</span>{item.href === "/missions" && newResults && <span aria-hidden="true" data-testid="new-results-dot" className="ml-auto h-2 w-2 shrink-0 rounded-full bg-accent" />}
+    </Link>
+  );
   return (
     <nav aria-label="Main navigation">
-      {groups.map((group) => (
-        <div key={group.label || "home"}>
-          {group.label && <p className="app-nav-group">{group.label}</p>}
-          {group.items.map((item) => (
-            <Link key={item.href} href={item.href} className="app-nav-link" aria-current={active?.href === item.href ? "page" : undefined} aria-label={item.href === "/missions" && newResults ? "Missions, new results" : undefined} onClick={onNavigate}>
-              <NavigationIcon name={item.icon} /><span>{item.label}</span>{item.href === "/missions" && newResults && <span aria-hidden="true" data-testid="new-results-dot" className="ml-auto h-2 w-2 shrink-0 rounded-full bg-accent" />}
-            </Link>
-          ))}
-        </div>
-      ))}
+      {places.map(link)}
+      {/* No printed label: a rule sets the admin pages apart, and the group carries their name. */}
+      {isAdmin && <div role="group" aria-label="Admin" className="app-nav-admin">{adminDestinations.map(link)}</div>}
     </nav>
   );
 }

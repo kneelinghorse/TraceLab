@@ -10,6 +10,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useRole } from "@/contexts/RoleContext";
 import { apiKeysApi, inviteCodesApi, profileApi } from "@/lib/api/settings";
 import type { APIKeyInfo, APIKeyResponse, InviteCode } from "@/lib/api/settings";
+import { useSidebarChoice } from "@/lib/hooks/useSidebarChoice";
 import { formatDistanceToNow } from "date-fns";
 import { useCallback, useEffect, useState } from "react";
 
@@ -165,11 +166,27 @@ function ProfileSection() {
 // ---------------------------------------------------------------------------
 
 function AppearanceSection() {
+  const { showEvery, setShowEvery } = useSidebarChoice();
   return (
     <section id="appearance" className="scroll-mt-20 bg-surface rounded-lg border border-line p-6">
       <h2 className="text-lg font-semibold text-foreground mb-1">Appearance</h2>
       <p className="text-sm text-muted mb-4">Choose a color theme for this browser. System follows your device setting.</p>
       <div className="max-w-xs"><ThemeSelect /></div>
+      <div className="mt-6 border-t border-line pt-5">
+        <label className="flex items-center gap-3 text-sm text-foreground">
+          <input
+            type="checkbox"
+            checked={showEvery}
+            onChange={(e) => setShowEvery(e.target.checked)}
+            aria-describedby="sidebar-choice-help"
+            className="h-4 w-4 rounded border-line-strong"
+          />
+          Show every destination in the sidebar
+        </label>
+        <p id="sidebar-choice-help" className="mt-2 text-sm text-muted">
+          Adds Documents, Evidence, Collections, Relationships and Saved searches to the sidebar. Search finds them either way. Kept for your account in this browser.
+        </p>
+      </div>
     </section>
   );
 }

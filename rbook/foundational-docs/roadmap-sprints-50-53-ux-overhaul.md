@@ -361,8 +361,13 @@ A UI mission is not done until all of the following are true. Each rule exists b
 | `/missions/queue` | `/missions?status=queued` | 51 (UX-6); retargeted 53 (ACT-1); retired 54 (ALIAS-1) | Retired; returns 404 |
 | `/inbox` | `/` | 53 (ACT-1) | Permanent 308; the inbox was replaced by the recent activity stream on Home |
 | `/search` | `/librarian` | 59 (QA-2) | Permanent 308; the Search page retired into the Librarian's chunk list, which runs `?q=` and `?saved=` |
+| `/documents` | `/documents` | 69 (S69-PLACES) | Documents left the sidebar and stays a page at this address, returning 200 |
+| `/evidence` | `/evidence` | 69 (S69-PLACES) | Evidence left the sidebar and stays a page at this address, returning 200 |
+| `/collections` | `/collections` | 69 (S69-PLACES) | Collections left the sidebar and stays a page at this address, returning 200 |
+| `/graph` | `/graph` | 69 (S69-PLACES) | Relationships left the sidebar and stays a page at this address, returning 200 |
+| `/saved-searches` | `/saved-searches` | 69 (S69-PLACES) | Saved searches left the sidebar and stays a page at this address, returning 200 |
 
-Live redirects retain query parameters, including repeated values. Home is a replacement page, not an alias or a self-redirect. The executable map is `frontend/src/lib/route-migrations.json`; unit tests bind it to this maintained table, and the production smoke walks every row.
+Live redirects retain query parameters, including repeated values. Home is a replacement page, not an alias or a self-redirect. The five pages that left the sidebar in Sprint 69 are listed as pages, so the same walk shows that each still answers at its own address. The executable map is `frontend/src/lib/route-migrations.json`; unit tests bind it to this maintained table, and the production smoke walks every row.
 
 Rows keep one of three kinds. `page` is a real route. `redirect` is a live permanent 308. `retired` is an alias that has been removed and now returns 404; retired rows stay in the map on purpose, because a generated application link to a retired alias is now a broken link rather than a redirect, and the link guard in `frontend/scripts/route-migration-links.mjs` still has to catch it.
 

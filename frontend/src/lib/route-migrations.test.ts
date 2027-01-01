@@ -2,8 +2,20 @@ import fs from "node:fs";
 import path from "node:path";
 import { expect, it } from "vitest";
 
+import { otherDestinations } from "@/components/Navigation";
+
 import config from "../../next.config";
 import migrations from "./route-migrations.json";
+
+it("keeps every page that left the sidebar in the map, as a page at its own address", () => {
+  // The check that runs after each deploy opens every page row on production. For these five it is
+  // the only automated check that they still open there, now that no sidebar link leads to them.
+  expect(otherDestinations.map(item => item.href)).toEqual(["/documents", "/evidence", "/collections", "/graph", "/saved-searches"]);
+  for (const item of otherDestinations) {
+    expect(migrations.find(row => row.source === item.href), `${item.label} (${item.href}) must stay in the route map`)
+      .toMatchObject({ destination: item.href, kind: "page" });
+  }
+});
 
 it("keeps every maintained roadmap row in the executable migration map", () => {
   const roadmap = fs.readFileSync(path.resolve(process.cwd(), "../rbook/foundational-docs/roadmap-sprints-50-53-ux-overhaul.md"), "utf8");
