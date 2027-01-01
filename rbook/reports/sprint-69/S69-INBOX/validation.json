@@ -1,0 +1,193 @@
+{
+  "mission": "S69-INBOX",
+  "date": "2027-01-01",
+  "baseline": "main at 5979a4cb when the work began; the pull request is rebased on 2a0061c6",
+  "scope": "the three things Meridian reported on 2026-11-14: a focus that says \"without\" was refused; a mission report read, exported or promoted came back as a short summary; get_content repeated text. The API side of all three is in this pull request. The package side of the third changes an action's arguments, so it is for package 3.0.0 and waits on its own branch until 2.2.2 is on the registry.",
+  "what_changed": {
+    "the_lint": "the bare word \"without\" no longer refuses a submit. \"exclude\" and its forms, \"ignore\", \"don't include\" and \"do not include\" still do. The rule reads the objective, the background and the focus, and never read success criteria. Each of those three fields that says \"without\" while excluded_entities is empty now gets the warning without-may-mean-exclusion, which refuses nothing and is quiet when the submit is already refused for exclusion language (decision 695). The contract compiler keeps its own lists of negation words, for telling a list of names from a constraint; they refuse nothing and are unchanged.",
+    "mission_report_text": "GET /reports/{id}, GET /reports/{id}/export in all three formats, the answer to PUT /reports/{id}, and promotion to a document use the mission's result text when the report is the copy the server wrote for that mission. The copy is known by the marker in its prompt field together with the mission's link to it. A report linked to a mission by hand keeps its own text. More than one mission can link to the same report: the text and the label come from the mission whose copy it is, whichever others link to it and in whatever order they are found (decision 694). A reader who may read the report but not the mission gets the stored text. Nothing stored changes.",
+    "promotion_check": "the promote route refuses a mission whose own list of result documents is not empty, as well as one that a document names. Result documents stored before August 2026 do not name their mission, so promoting beside one would have stored and indexed the whole result a second time (decision 694).",
+    "content_route": "GET /documents/{id}/content takes optional offset and limit, in characters of the stored text, and answers with total_characters, offset and next_offset. With no arguments it answers as before with the three fields added. Decision 690. Both numbers are refused above 2^53 - 1, the largest whole number a JavaScript caller holds exactly; a 400-digit offset used to be answered (decision 696).",
+    "package_get_content": "on branch s69-inbox-mcp, not in this pull request: the action reads the stored text through the content route, 40,000 characters at a time by default, and refuses the old page and page_size arguments with a message naming offset and limit. Against an API that cannot answer in parts it cuts the part itself."
+  },
+  "measured_on_production_before": {
+    "how": "read-only: counts through a read-only database session, and reads through the MCP client with the sign-in already stored on this machine. Lengths only were kept.",
+    "mission_reports": "609 reports are linked from a mission, all with the current marker, none with the legacy one, none linked by hand, all with result text. December's 92 average 633 stored characters against a result of 40,854 and a result document of 40,853; the stored report is between 0.9% and 2.8% of its document. (Counted again on 2027-01-01 with the same query.)",
+    "promoted_documents": "none: no document has been made by promoting a report. Every one of the 609 missions has a result document row (for 10 it has since been deleted), and the promote route's check counts deleted rows too, so it answers 409 for all of them",
+    "passages_against_stored_text": "for the 1,761 live documents that have both, the passages joined are on average 8.7% longer than the stored text (more than 5% longer for 1,099), and for 168 they are more than 5% shorter. No live document has passages but no stored text; 84 have text and no passages; 24 have neither.",
+    "stored_text_length": "1,845 live documents with text: median 29,119 characters, 90th percentile 53,430, 99th 96,563, longest 1,437,745. 74% fit in one 40,000-character answer.",
+    "three_december_reports": [
+      {
+        "report_created": "2026-12-31",
+        "report_read_characters": 625,
+        "result_document_characters": 22931,
+        "report_share_of_document": 0.0273,
+        "export_md_characters": 743,
+        "export_txt_characters": 856,
+        "export_json_characters": 5690,
+        "document_read_by_the_released_package": {
+          "characters_returned": 26389,
+          "passages_of_200_characters_examined": 523,
+          "of_which_repeated_beyond_the_source": 82,
+          "the_documents_last_200_characters_returned": true
+        },
+        "document_read_by_the_branch_package": {
+          "calls": 1,
+          "characters_returned": 22931,
+          "of_which_repeated_beyond_the_source": 0
+        }
+      },
+      {
+        "report_created": "2026-12-31",
+        "report_read_characters": 744,
+        "result_document_characters": 37109,
+        "report_share_of_document": 0.02,
+        "export_md_characters": 978,
+        "export_txt_characters": 1207,
+        "export_json_characters": 6494,
+        "document_read_by_the_released_package": {
+          "characters_returned": 48682,
+          "passages_of_200_characters_examined": 969,
+          "of_which_repeated_beyond_the_source": 370,
+          "the_documents_last_200_characters_returned": false
+        },
+        "document_read_by_the_branch_package": {
+          "calls": 1,
+          "characters_returned": 37109,
+          "of_which_repeated_beyond_the_source": 0
+        }
+      },
+      {
+        "report_created": "2026-12-31",
+        "report_read_characters": 708,
+        "result_document_characters": 55413,
+        "report_share_of_document": 0.0128,
+        "export_md_characters": 894,
+        "export_txt_characters": 1075,
+        "export_json_characters": 6362,
+        "document_read_by_the_released_package": {
+          "characters_returned": 74409,
+          "passages_of_200_characters_examined": 1483,
+          "of_which_repeated_beyond_the_source": 674,
+          "the_documents_last_200_characters_returned": false
+        },
+        "document_read_by_the_branch_package": {
+          "calls": 2,
+          "characters_returned": 55413,
+          "of_which_repeated_beyond_the_source": 0
+        }
+      }
+    ],
+    "read_with": "the branch build for the reports and the new document read, and the 2.2.2 tarball install for the old document read, against the API at 2a0061c6 (before this pull request)",
+    "states_the_review_fixes_guard_against": "counted read-only on 2027-01-01: no report is linked from more than one mission, and no mission lists a result document that does not name it. Both fixes close a gap before anything fell into it."
+  },
+  "tests": {
+    "written_first": "first version: 6 linter tests, 9 report-text tests and 15 content-route tests failed before their change and pass after it; the content-route run was repeated with the two changed files set aside to confirm it. The review's fixes: 9 linter tests (against an empty rule), 4 report-text tests and 4 content-route tests failed first. The other new report-text tests cover behaviour that was already right and had no test: every route as each kind of reader, and the real ingestion pipeline.",
+    "new_and_changed": "tests/test_mission_linter.py 71 pass; tests/test_mission_report_text.py 34 pass (new); tests/test_document_content_api.py 31 pass",
+    "whole_backend_suite": "3,448 passed, 4 skipped, 12 deselected (the quarantine list), run as CI runs it in a separate copy of the tree at the last code commit, before this receipt was added. The first version's run was 3,416 passed. A run one commit before that failed one test: the presentation contract requires every API field to be mapped, and the three new fields were not. They are now (rbook/contracts/oods-object-model.json).",
+    "mutations": "the independent review ran 43 mutations of the first version against its tests: 37 were caught, 3 were equivalent to the original code, and 3 survived (the order linked missions are read in, the wrong one of two linked missions, and the text export ignoring who is reading). After the fixes each of those three was made again by hand and each fails a test.",
+    "pinned_linter": "passes on every changed file; no file changed only in formatting",
+    "package_side": "on its branch: 205 unit tests pass (25 new, all failing first), both parity scripts pass (128 advertised arguments, no gaps), and the installed-package check passes 74 checks, one of them the refusal of the old paging through the installed server"
+  },
+  "local_stack": {
+    "what_it_is": "the API run from this branch, with its own PostgreSQL 15 and vector store in two containers, migrations applied from empty, access control on, the background reconciler off, and a stand-in for the embedding provider that turns text into a hashed bag of words. Nothing was read from the project's .env. The MCP client is the SDK's own, driving the built package over stdio.",
+    "why_the_reconciler_was_off": "it creates a missing result document for a finished mission within 15 minutes, after which promotion answers 409",
+    "the_lint": {
+      "described_without_a_date_submits": true,
+      "and_comes_back_with_the_warning": [
+        "without-may-mean-exclusion on focus"
+      ],
+      "an_exclusion_word_is_still_refused": true,
+      "an_exclusion_word_beside_without_is_refused": true,
+      "how": "three missions created and submitted through the MCP client. The first is queued and its answer carries the warning; the other two come back as a 422 naming the rule exclusion-language-needs-excluded-entities."
+    },
+    "mission_report": {
+      "how": "a mission was finished through the API with a result of 33,977 characters, and the server itself wrote the report copy. Nothing was written to the database directly.",
+      "read_through_the_client_equals_the_result": true,
+      "read_characters": 33977,
+      "export_md_holds_the_result": true,
+      "export_txt_holds_the_result": true,
+      "export_json_content_equals_the_result": true
+    },
+    "hand_linked_report": {
+      "how": "a report written from an evidence session through the MCP client, then linked as a second finished mission's report through the API",
+      "characters_before_and_after_the_link": [
+        374,
+        374
+      ],
+      "same_text_after_the_link": true,
+      "is_not_the_missions_result": true,
+      "note": "its stored origin stays what it was when written (agent_brief); the link does not change it"
+    },
+    "second_mission_linked_to_the_copy": {
+      "how": "a second finished mission was linked to the first mission's report through the API, and the report read again through the MCP client",
+      "the_second_missions_id_sorts": "before the first, the order in which the first version would have taken it",
+      "read_still_equals_the_result": true,
+      "export_md_still_holds_the_result": true,
+      "label_before_and_after": [
+        "Results of mission Inbox proof result",
+        "Results of mission Inbox proof result"
+      ],
+      "its_link_still_names_the_first_mission": true
+    },
+    "promotion": {
+      "how": "promote_report through the MCP client for the finished mission, in a project with no documents, after the second mission had been linked to its report",
+      "stored_text": "33976 characters: the result without its final line break, which ingestion drops for every document",
+      "passages": 11,
+      "every_passage_found_in_the_result_in_order": true,
+      "same_text_uploaded_as_a_document": "stored text identical, and all 11 passages identical one for one",
+      "a_second_promotion": "refused with 409",
+      "seen_and_not_changed": "the passages of both documents stop 875 characters before the end of the text, so its closing sentence is in no passage. That is the indexing fault S69-INDEX repairs; it is not specific to promotion. With the stand-in embeddings a search returns passages of the promoted document, which shows it is indexed and says nothing about ranking.",
+      "a_mission_that_lists_a_result_document": "a third mission was finished through the API with the uploaded copy listed as its result document, which does not name the mission. promote_report through the MCP client is refused with 409 (\"already has a result document\"), and the project holds 2 documents before and after."
+    },
+    "get_content": {
+      "branch_build": {
+        "whole_read": "1 call, 33976 characters, equal to the stored text, closing sentence included",
+        "in_parts_of_5000": "7 calls at offsets [0, 5000, 10000, 15000, 20000, 25000, 30000], joined equal to the whole read",
+        "passages_of_200_characters_examined": 674,
+        "of_which_repeated_beyond_the_source": 0,
+        "a_paragraph_the_source_repeats_twice_appears": 2,
+        "old_paging": "Invalid input: page: get_content no longer pages by passages. Use offset and limit, both in characters: start at offset 0 and pass each answer's next_offset to read on."
+      },
+      "released_2_2_2_for_contrast": {
+        "characters_returned": 34677,
+        "stored_text_characters": 33976,
+        "holds_the_closing_sentence": false,
+        "characters_returned_twice": 1624,
+        "note": "on this local text the overlaps are about 160 characters each, under the 200-character measure, so that measure reads 0 here. On production's documents it does not: see measured_on_production_before."
+      }
+    },
+    "run": "every check below was run again at the last code commit, with the two checks the review's fixes add"
+  },
+  "independent_review": {
+    "what_it_was": "a separate reviewer with its own copy of the tree at the first version, asked to refute the change. It read the code, wrote its own probes, ran the mutations and the whole suite, and reported \"safe after fixes\".",
+    "found_and_fixed_here": [
+      "a second mission linked to a mission's report could turn the report back into its stored summary for its own readers, or give it another mission's name",
+      "promotion could store a result a second time when the mission's result document does not name the mission",
+      "a real exclusion phrased with \"without\" went through in silence: 8 of its 27 probe sentences changed verdict",
+      "a window number of any size was accepted",
+      "the tests read one route as one reader, one assertion could not fail, and no test ran the real ingestion pipeline; the presentation contract called the content field \"full text\""
+    ],
+    "found_and_left": "see found_and_not_changed; two further findings that predate this work are recorded as next step 516 in the project record"
+  },
+  "production_after": "not yet: read and export of the same three December reports, and one submit that says \"without\", are checked after this pull request is deployed",
+  "promotion_on_production": "not exercised, by decision 692: no mission there can be promoted (every one of the 609 has a result document row, which is what the route's check looks for), making one would leave rows the package cannot delete, and promotion takes its text from the same function as read and export, which are checked on production",
+  "also_in_this_pull_request": "the production results of the package patch (pull request 446) in that mission's receipt",
+  "found_and_not_changed": [
+    "the index drops the end of a document's text (875 characters of a 33,976-character text on the local stack; the last 200 characters are missing from the passages of two of the three December documents read). S69-INDEX.",
+    "a markdown export begins with the report's title as a heading and then the text, which for a mission report has its own first heading",
+    "the MCP package no longer calls the passage-list route, and the parity manifest now records that route as REST-only: agents read a document's text with get_content and get passage ids from search results",
+    "a mission report's served text follows its mission: it changes if the mission's result is changed, and it is the stored summary again if the mission is deleted. Nothing stored changes either way.",
+    "a report's evidence list still matches URLs against the report's stored text, which for a mission report is the short summary. The mission's own entries reach the list through the mission link, so nothing a mission captured is missing. Next step 518.",
+    "reading or exporting a mission report now returns the whole result in one answer (40,854 characters on average in December). Whether it should be readable in parts is for S69-LEAN. Next step 517.",
+    "each window of the content route reads the document's whole stored text from the database first, so the longest document on production (1,437,745 characters) costs 36 such reads at the default window. 74% of documents fit in one.",
+    "promotion stays refused after a mission's result document has been deleted, as it was for documents that name their mission"
+  ],
+  "decisions": [
+    690,
+    692,
+    694,
+    695,
+    696
+  ]
+}
