@@ -124,10 +124,19 @@
   "follow_ups": [
     510,
     512,
-    513
+    513,
+    514
   ],
   "carried": "follow-up #490 (the two build-tool advisories carried since October) is cleared by this change: one was no longer listed, the other is the CSS parser this change moves",
-  "production": "not yet: recorded after the pull request is merged and deployed",
+  "production": {
+    "merged": "pull request #445, squash-merged as 5979a4cb on 2027-01-01 at 21:24 UTC. The nine required checks passed on its final commit: unit tests 465 in 50 files on Node 22.24.0, the production build on Next.js 16.5.3 and Node 22.23.5, and the browser suite 218 passed.",
+    "deploy": "the Post-Deploy Check saw both services serving 5979a4cb (the API after 15.6 seconds, the frontend after 46.0) and ran the production smoke and route-migration specs against https://tracelab.aquex.ai: 5 passed",
+    "build_log": "the platform's build log for the frontend's new deployment: Nixpacks 1.41.0 with nodejs_24 and npm 11.6.1; `npm ci` added 263 packages and found 0 vulnerabilities; the build step's `npm install` found 0 vulnerabilities; Next.js 16.5.3",
+    "second_install_line": "the build step's `npm install` prints \"added 37 packages\" (28 on main before this change), which the review left unexplained. Reproduced in a Linux container with Node 24 and npm 11.6.1, both lines included: the install record lists 263 entries and 37 of them have no folder on disk, every one an optional package for another operating system or processor. The second install counts those and installs nothing: the folders on disk are the same before and after it, no lock entry is added or removed, no version changes, and all 263 entries match the committed lockfile's version and integrity.",
+    "routes": "35 signed-out paths asked of production and of a local production build of the merged tree: the same status, redirect target, content type and page title on all 35 (29 answer 200, 2 redirect, 4 are not found)",
+    "watch": "on main the Dependency Watch's frontend job is green. Its jobs for the MCP package and for the unused markdown service are still red: the first is S69-PATCH-MCP's, the second waits for a decision about that folder.",
+    "seen_and_not_changed": "a production-style install on Linux puts both the glibc and the musl builds of each platform binary on disk (about 90 MB for the framework's compiler alone), because the committed lockfile is in npm 10's form, which has no field to tell them apart. It was so before this change. Recorded as follow-up 514."
+  },
   "independent_review": {
     "who": "a separate agent with no part in the change, told to refute six claims by running things itself; about 45 minutes, 155 tool calls",
     "verdict": "nothing blocks the merge",

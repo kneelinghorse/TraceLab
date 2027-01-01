@@ -1,0 +1,132 @@
+{
+  "mission": "S69-PATCH-MCP",
+  "date": "2027-01-01",
+  "baseline": "5979a4cb",
+  "scope": [
+    "apply every dependency fix to @aquex/tracelab-mcp that leaves its behaviour and its Node requirement unchanged, and release it as 2.2.2, with no change to the tools",
+    "raise the declared minimums to the patched releases: the package ships no lockfile, so the declared range is what protects a user's install",
+    "send tracelab-mcp/<version> (<platform>) as the client string on every API request, uploads included, with no machine name",
+    "commit the Sprint 69 plan and point the agent rules, the operations guide and the previous roadmap at it (decision 670: the plan stayed out of git until the patch missions were in)"
+  ],
+  "how_measured": {
+    "audit": "npm audit on packages/tracelab-mcp/package-lock.json with npm 10.9.9, which is what CI runs, and with npm 11.19.1; and the dependency watch's own verdict for that lockfile",
+    "user_install": "the packed tarball installed into an empty folder with no lockfile, which is what a user gets; run in official Node containers for 18, 20, 22 and 24",
+    "behaviour": "the released 2.2.1 build (with the SDK its lockfile held, 1.24.3) and the final 2.2.2 build driven over raw JSON-RPC with the same 67 protocol probes and 1,222 tool calls against a local stub API, recording every answer and every HTTP request. The driver was written by the independent review; both recordings compared here were made for this receipt on the same local port."
+  },
+  "before": {
+    "audit": {
+      "packages_affected": 18,
+      "critical": 5,
+      "high": 9,
+      "moderate": 4,
+      "distinct_advisories": 57
+    },
+    "watch": "red with 57 findings on main"
+  },
+  "after": {
+    "audit": {
+      "packages_affected": 0,
+      "note": "nothing listed by npm 10.9.9 or npm 11.19.1"
+    },
+    "watch": "green for this lockfile, with an empty exceptions file"
+  },
+  "declared_changes": {
+    "@modelcontextprotocol/sdk": "^1.0.0 -> ^1.32.0 (locked 1.24.3 -> 1.32.3). 1.32.0 is the first release outside every affected range the audit listed.",
+    "zod": "^3.23.8 -> ^4.6.6 (locked 3.25.76 -> 4.6.7). See the_schema_library.",
+    "vitest": "^1.0.0 -> ^4.1.12 (locked 1.6.1 -> 4.1.12), the release line the frontend already uses. Development only: it is not installed for users. Its fix existed only in a newer major (decision 686).",
+    "unchanged_on_purpose": "typescript 5.9.3, @types/node 20.19.25, engines.node >=18.0.0, the published file list apart from the new client-string module"
+  },
+  "lockfile": {
+    "entries": "201 -> 172",
+    "production": {
+      "entries": "87 -> 98",
+      "unchanged": 57,
+      "changed": 30,
+      "added": 11,
+      "removed": 0,
+      "changed_across_a_major": "3: the schema library, and two of the HTTP-server libraries the SDK brings in, which this package never loads (see http_server_libraries_never_loaded)"
+    },
+    "development": {
+      "entries": "114 -> 74",
+      "unchanged": 11,
+      "changed": 16,
+      "added": 47,
+      "removed": 87,
+      "changed_across_a_major": "11, the test runner and the packages it brings"
+    },
+    "install_scripts": "esbuild and fsevents before; fsevents only after",
+    "sources": "every entry resolves from registry.npmjs.org with a sha512 integrity value",
+    "how_it_was_resolved": "`npm audit fix` without --force under npm 10.9.9 for the compatible fixes; then the three declared changes. npm 10.9.9 cannot resolve the test-runner change from the old lockfile (it stops with \"Cannot read properties of null (reading 'edgesOut')\", the fault CONTRIBUTING.md describes), so npm 11.19.1 resolved it and `npm 10.9.9 install --package-lock-only` rewrote it in the form CI's npm writes. The schema library's move was resolved by npm 10.9.9 directly and changed that one entry. `npm ci` with npm 10.9.9 installs from the result, and `npm ls --all` reports nothing invalid or missing.",
+    "note": "the lockfile is for work on the package. It pins one HTTP-server library at a release that asks for Node 22.12 or newer, so `npm ci` warns on Node 18 and 20; CI uses 22."
+  },
+  "the_schema_library": {
+    "what_moved": "zod from 3.25.76 to 4.6.7. Its advisory GHSA-mrhx-c7xc-m3w5 is fixed from 4.6.6, and no 3.x release has the fix.",
+    "how_behaviour_stays_the_same": "the package's own input checks import the version-3 interface, which zod 4 still ships at `zod/v3`. That is a one-line change in src/index.ts. Decision 685.",
+    "the_first_attempt": "the first commit kept zod on 3.x with a dated exception, because with zod 4's main interface the TypeScript build fails with 7 type errors and 4 of the 160 tests fail: ids such as 11111111-1111-1111-1111-111111111111, accepted today, are refused. The independent review found the `zod/v3` path; the exception entry was removed before anything was pushed.",
+    "what_the_fix_covers": "measured with a list of 20,000 invalid items against a 50-item limit: zod 4.6.7's main interface refuses it with 1 issue; `zod/v3` inside 4.6.7 returns 20,001, as zod 3.25.76 does on both of its interfaces. So the MCP SDK, which checks protocol messages through `zod/v4` (13 imports), now runs the fixed code in a fresh install, and the package's own 50 input checks do not.",
+    "why_that_is_acceptable_in_a_patch": "those checks only ever see the arguments of a tool call from the local MCP client: all 50 parse calls in src/index.ts take the call's arguments, and API responses are not parsed with zod. The review sent one call with 3,000,000 invalid items (6 MB): about 2.6 GB of memory and a 143 MB reply, identically on 2.2.1 and on the first commit's build. That was not repeated on the final build, whose checks run the same version-3 code. Moving the checks to the fixed interface rewords input errors (267 of 1,222 probe results in the review's trial port, none changing between success and error), which is a major version's change.",
+    "where_the_rest_goes": "3.0.0 (S69-LEAN), follow-up 515",
+    "said_in_release_notes": true,
+    "beside_an_existing_project": "the tarball installed into projects that already hold zod 3.25.76, zod 3.22.4, zod 4.0.0 or SDK 1.24.3 (Node 22): every install exits 0 with no warning and the installed-package check passes 73 of 73. Beside a project pinned to zod 3.25 the package gets its own zod 4.6.7 and the SDK uses the project's copy."
+  },
+  "client_string": {
+    "form": "tracelab-mcp/<version> (<platform>), for example tracelab-mcp/2.2.2 (darwin)",
+    "where_it_is_set": "the API client's shared headers, and the upload's own headers",
+    "where_the_version_comes_from": "the package.json one folder above the built files, only if it is named @aquex/tracelab-mcp and its version is a plain version number; otherwise the string says `unknown`. Decision 688.",
+    "unit_tests": "12 tests in src/client-string.test.ts: the form; the version read from package.json; no machine name, rebuilt with a machine name that could not be mistaken for part of the string; the version taken only from this package's own manifest (another project's manifest, a version that is not a plain number, unreadable JSON); a JSON request with a key, with a signed-in token and with no credential; an upload; a call made through a tool handler",
+    "red_first": "against main's request code 5 of the first 8 fail with \"expected undefined to be 'tracelab-mcp/2.2.2 (darwin)'\"; with a machine name deliberately added to the string 3 of the 8 fail; the 4 manifest tests failed before the function they test existed",
+    "installed_package_check": "scripts/check-canonical-links.mjs requires the exact string on every request of every check and requires that the upload was among them. It starts the server from a folder holding another project's package.json, with npm's version variables set as `npm run` would set them there. Run against the tarball installed in an empty folder: 73 checks, 73 requests, all carrying the string.",
+    "mutations": "with the string removed from the upload in the built file the check fails on document/upload. With the version read from the working folder's package.json, with that and the name check removed, and with the version read from npm's variable, the check fails each time (it sees `unknown` or the decoy version). The review ran 21 mutations on the first commit; the three that survived everything then are these, and a hard-coded version, which fails at the next version bump.",
+    "on_the_wire": "989 requests recorded from each build: 2.2.1 sends `node` on all of them; 2.2.2 sends tracelab-mcp/2.2.2 (darwin) on all of them, exactly once each, including 23 uploads and 84 redirect follow-ups",
+    "limit": "device sign-in is unchanged: its requests send their own string, which includes the machine's name, and the approval page shows it so a person can tell which install they are approving. There are two such request sites, and the second repeats while the person approves. So \"no machine name\" holds for every API request and not for device sign-in."
+  },
+  "validation": {
+    "build": "tsc passes",
+    "unit_tests": {
+      "before": "160 passed in 7 files (main, test runner 1.6.1)",
+      "after": "172 passed in 8 files (test runner 4.1.12)",
+      "compared": "by file, group, test name and result: all 160 earlier tests are present and pass; the 12 added are the new file's"
+    },
+    "parity_scripts": "both pass: the parity audit reports no errors; the argument parity reports 9 tools, 50 actions, 126 advertised arguments and no gaps. Their own tests pass (4 and 7).",
+    "same_behaviour_as_2_2_1": {
+      "tool_list": "byte-identical (29,110 bytes, 9 tools, 50 actions)",
+      "protocol_probes": "67, identical apart from the server's version number: nine requested protocol versions, malformed initialize and tools/call shapes, unknown methods, odd ids, bad JSON",
+      "tool_calls": "1,222, identical: each of the 50 actions with five argument sets against a normal API, and once against each of 19 other API behaviours, among them 401, 403, 404, 409, 422, 429, 500, 502, a non-JSON 200, 204, redirects and a socket reset; plus an unreachable API and a run signed in with a token",
+      "stderr": "identical",
+      "http_requests": "989 from each build. With the User-Agent set aside, 988 are identical and 1 differs only in the random boundary of a multipart upload that was redirected."
+    },
+    "older_clients": "the review connected real SDK clients 1.0.4, 1.10.2, 1.17.5, 1.24.3 and 1.32.3 to the first commit's build and to 2.2.1: identical answers from each. Not repeated on the final build; the raw comparison above was.",
+    "installed_tarball": "npm run test:package passes: build, pack, install the tarball into an empty folder, 73 checks through a real MCP client. Tarball: 28 files, sha256 15afd6e48cad09b9 (first 16 characters), built from this branch before the plan and receipt were added."
+  },
+  "node_versions": {
+    "declared": "engines.node stays >=18.0.0 (decision 689)",
+    "checked": "the 2.2.2 tarball installed with no lockfile and the installed-package check run, in containers: Node 18.20.8, 20.20.2, 22.23.5 and 24.22.3. 73 of 73 on each, with zod 4.6.7 and SDK 1.32.3 installed on each.",
+    "what_differs_by_node": "npm chooses a release of one of the SDK's HTTP-server libraries to suit the Node version: 1.19.20 on Node 18, 2.1.13 on Node 20, 2.2.0 on Node 22 and 24.",
+    "audit_of_the_user_install": "on Node 20, 22 and 24 the install's own audit lists nothing. On Node 18 it lists one moderate advisory, in the HTTP-server library release chosen there (GHSA-rmxm-3fg6-px4f); its fixed releases need Node 20 or newer.",
+    "http_server_libraries_never_loaded": "the package imports only the SDK's stdio server. The review traced the imports from the built entry file: the SDK, zod and six JSON-schema helpers, and nothing else. With that library and fifteen other packages the SDK brings in deleted from an installed copy, the installed-package check still passes 73 of 73 on each Node version.",
+    "development": "work on the package is done on Node 22.12 or newer, which is what its locked development dependencies ask for and what CI uses. The tests do not start on Node 18."
+  },
+  "independent_review": {
+    "how": "a separate agent was given the first commit and seven claims to refute, and worked only in a scratch folder with its own builds and containers: 26 minutes, 70 tool calls",
+    "verdict": "safe to release as a patch version; nothing it found blocks the release",
+    "found_and_fixed": [
+      "the reason recorded for deferring the schema library's fix was inaccurate: the patched release can be taken with no change in behaviour. Taken (decision 685); the exception entry and the release note were rewritten.",
+      "no test could tell the package's version from the working folder's or from npm's variable. The installed-package check now can.",
+      "the version was trusted whatever the manifest's name or content. It is now checked (decision 688).",
+      "the README said the server's request log shows the version. Nothing in this repository's server logs a User-Agent; the hosting platform's request log does. Reworded.",
+      "\"one-time\" was wrong for device sign-in: the second request repeats while the person approves. Reworded."
+    ],
+    "found_and_left": [
+      "the unit tests cover the two places headers are built and one tool handler, not every action; six per-path mutations pass them and are caught only by the installed-package check, which CI runs. The test group was renamed to say what it covers.",
+      "the lockfile pins one HTTP-server library that asks for Node 22.12, so `npm ci` warns on Node 18 and 20. The lockfile is for development, on Node 22.",
+      "2.2.1 on an older SDK that its old range allowed (1.10.2) does differ from 2.2.2: it always negotiates the 2024-11-05 protocol and words JSON-RPC errors differently. That follows from raising the SDK floor, which the plan asks for.",
+      "anything that recognised package traffic by the `node` User-Agent stops matching from 2.2.2"
+    ],
+    "examined_and_not_a_defect": "the review's stub answered the collection export with JSON, and SDK 1.24 and newer then refuse the tool result. The real API answers that route with markdown (app/api/v1/collections.py), which the package returns as text.",
+    "not_reached": "production; Windows at run time; Node 20.0 to 20.18, 22.0 to 22.11 and 23; a line-by-line read of the SDK's changes from 1.24.3 to 1.32.3 (the comparison is black-box); in-flight cancellation, progress notifications and parallel tool calls; the approval page in a running web app"
+  },
+  "decisions": [685, 686, 688, 689],
+  "follow_ups": [515],
+  "registry": "not yet: 2.2.2 is published by Derek after this pull request is merged. The clean install from the registry, its audit and the request-log check are recorded then. The hosting platform's request log records each request's User-Agent (field clientUa), so that check can be made.",
+  "the_whole_watch": "after this pull request the watch's python job and its jobs for the root, frontend and package lockfiles are green. Its job for services/markdown-ingestion, a folder nothing builds or runs, stays red until that folder is patched or removed, which is Derek's decision."
+}
