@@ -1,0 +1,58 @@
+{
+  "mission": "S69-PLACES",
+  "date": "2027-01-01",
+  "baseline": "main at 2a0061c6",
+  "scope": "the sidebar and the phone drawer list five places; the five pages that leave it stay reachable from search, by their address and through one Settings choice. Frontend only: no API, database or package change.",
+  "approved_by": "Derek, 2027-01-01 (decisions 662 and 667). The build's own choices are decisions 693 and 698.",
+  "what_changed": {
+    "sidebar": "Home, Librarian, Missions, Reports, Projects, in that order. For an admin, Users, Spaces and Observability follow after a rule. No group label is printed; the admin pages are a group named \"Admin\" for assistive technology. The rule is what sets them apart for the eye, so it is drawn with the stronger of the two line colours: 3:1 or better against the sidebar and the drawer in both themes, where the lighter one measured 1.53:1 in light and 1.91:1 in dark.",
+    "left_the_sidebar": "Documents (/documents), Evidence (/evidence), Collections (/collections), Relationships (/graph), Saved searches (/saved-searches). Documents, Evidence and Collections are still tabs inside each project.",
+    "search_and_titles": "the palette's \"Go to\" list and the toolbar's page name are built from every destination and no longer from what the sidebar shows. On a page the sidebar does not list, no sidebar entry is marked current.",
+    "the_choice": "a checkbox on Settings, under Appearance: \"Show every destination in the sidebar\". Its help text: \"Adds Documents, Evidence, Collections, Relationships and Saved searches to the sidebar. Search finds them either way. Kept for your account in this browser.\" Kept in the browser per account as tracelab.sidebar.v1:<user id>, the way the theme is. It takes effect at once, in other open tabs too. If the browser refuses storage the choice lasts for the visit.",
+    "route_map": "the five pages are added to frontend/src/lib/route-migrations.json as pages, with their rows in the maintained table, so the route walk checks them in CI and on production after every deploy",
+    "not_changed": "no page, route or data is removed; no sidebar counts; the dot on Missions stays (decision 627)"
+  },
+  "tests": {
+    "written_first": "against the old sidebar, with the new storage module still an empty skeleton, 21 of the 54 tests in the three files failed and 33 passed; the 33 are nine existing shell tests, the 22 page-name tests, which hold before and after, and two storage tests that only say what must stay off. (With the storage module written and the old sidebar, the reviewer counted 17 failing and 37 passing.) For the review's changes: the help-text test failed before the wording changed, and the two browser tests failed on the rule's contrast before the line colour changed.",
+    "unit": "52 files, 513 tests pass (npm run test:unit -- --run). New: src/lib/sidebar.test.ts (7), src/__tests__/settings-sidebar.test.tsx (5), 35 more cases in src/components/AppShell.test.tsx, and one in src/lib/route-migrations.test.ts that keeps each of the five pages in the route map as a page.",
+    "type_check_and_lint": "both exit 0",
+    "browser": {
+      "how": "the 27 spec files CI runs, one worker, against a production build started locally on its own port",
+      "result": "222 passed, 0 failed, run again after the review's changes",
+      "new_tests": [
+        "the sidebar lists five places and Settings brings all ten back, in light and in dark: desktop at 1440 wide and the drawer at 390 wide, the choice set with the Space key, kept across a reload, and removed again; the rule above the admin pages is a solid 1px line at 3:1 or better against what is painted behind it, in the sidebar and in the drawer",
+        "search finds all ten destinations and the toolbar names each page, in or out of the sidebar",
+        "each page that left the sidebar still opens at its own address"
+      ],
+      "changed_tests": "three existing specs looked for a sidebar entry that left: activity-state (Evidence), graph (Relationships, now read from the toolbar), and the drawer test in app-shell (now follows Projects)",
+      "route_walk": "15 rows, 30 checks, 30 passed; the five pages are 10 of them, each asked for with and without a query string"
+    },
+    "accessibility": "axe reports no serious or critical issue in either theme for: the sidebar with five entries, the sidebar with ten, the open drawer with ten, and the open drawer with five, all on the Settings page with the new checkbox. The checkbox is a native input named by its label and described by its help text.",
+    "looked_at": "the screenshots the browser tests write were read in both themes, again after the review's changes: the sidebar with five and with ten, and the drawer. The fixture account is an admin, so they show the admin pages after the rule."
+  },
+  "independent_review": {
+    "what_it_was": "a separate reviewer with its own copy of the tree, asked to refute the change. It ran the unit and browser suites, 62 mutations at unit level, probes on the built app (two tabs, two accounts, a refused write, a member on an admin address) and read the screenshots. Verdict: safe to merge, no defect in behaviour.",
+    "found_and_fixed_here": [
+      "nothing required the five new rows in the route map: a unit test now keeps every page that left the sidebar in the map as a page at its own address",
+      "the test that no count is printed had lost its Evidence case: a new test turns the choice on, gives Evidence and Reports new entries, and finds one dot per list, on Missions, and no count",
+      "two statements that were not true: the help text said search reaches \"every page\" (it does not find Settings, for one), and the architecture note counted ten rows in the route map where there are fifteen",
+      "nothing tested the rule: the browser tests now assert it, and its contrast led to the stronger line colour",
+      "the Settings checkbox could stop following the stored choice unnoticed: a test now changes the choice as another tab would and reads the checkbox",
+      "smaller gaps: the admin group's name in the drawer, an admin entry marked current on its own page, and an account never reading the choice kept for no account"
+    ],
+    "mutations": "of its 62 mutations 48 were caught and 14 survived; two of the 14 are equivalent to the original code and two predate this change and are covered by browser tests. The other ten were made again by hand after the new tests (nine at unit level, the dropped rule in the browser) and each one fails a test.",
+    "left_as_it_is": "\"the five places\" is the plan's own term and no longer appears in the page; a real screen reader and browsers other than Chromium were not tried"
+  },
+  "criteria": {
+    "five entries outside Admin and no group labels": "met: unit and browser tests assert the five names in order and that the sidebar's text is those names and nothing else",
+    "search finds all ten and each page shows its title": "met: unit tests for every destination and detail route; the browser test goes to each of the ten from search and reads the toolbar",
+    "the route tests pass for every former destination": "met locally against the built app; on production it is checked by the Post-Deploy Check after merge",
+    "the Settings toggle restores all ten, kept per browser and account": "met: unit tests for the storage and for two accounts in one browser; the browser test reloads and reads the choice back",
+    "accessibility checks pass in both themes": "met, as above"
+  },
+  "production": "not yet: filled in after the merge and the Post-Deploy Check",
+  "decisions": [
+    693,
+    698
+  ]
+}
