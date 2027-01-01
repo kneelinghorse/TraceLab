@@ -52,7 +52,7 @@ route('GET', '/reports', { items: [report], ...pagination });
 route('GET', `/reports/${ids.report}`, report);
 route('POST', '/reports', report);
 route('GET', `/documents/${ids.document}`, document);
-route('GET', `/documents/${ids.document}/chunks`, { data: [chunk], pagination });
+route('GET', `/documents/${ids.document}/content`, { id: ids.document, name: 'Document', mime_type: 'text/markdown', content: markdown, links: [], total_characters: [...markdown].length, offset: 0, next_offset: null });
 route('POST', '/documents/upload', document);
 route('GET', '/missions', { data: [mission], pagination });
 route('GET', `/missions/${ids.mission}`, mission);
@@ -193,7 +193,16 @@ try {
   await check('report', { action: 'get', report_id: ids.report }, [`GET /reports/${ids.report}`], { url: url('report') }, value => { assert.equal(value.content, markdown); assert.deepEqual(value.citations, references); assert.equal(value.origin, 'written'); assert.equal(value.origin_label, report.origin_label); assert.equal(value.sources[0].name, 'Document'); assert.equal(value.sources[0].href, report.sources[0].href); });
   await check('report', { action: 'create', title: 'Report', collection_id: ids.collection }, ['POST /reports'], { 'report.url': url('report') });
   await check('report', { action: 'export', report_id: ids.report }, [`GET /reports/${ids.report}`], {}, value => assert.equal(value, markdown));
-  await check('document', { action: 'get_content', document_id: ids.document }, [`GET /documents/${ids.document}`, `GET /documents/${ids.document}/chunks`], { url: url('document') }, value => assert.equal(value.content, markdown));
+  await check('document', { action: 'get_content', document_id: ids.document }, [`GET /documents/${ids.document}`, `GET /documents/${ids.document}/content`], { url: url('document') }, value => { assert.equal(value.content, markdown); assert.deepEqual(value.pagination, { offset: 0, limit: 40000, total_characters: [...markdown].length, next_offset: null, has_more: false }); }, ['', 'offset=0&limit=40000']);
+  // The old paging arguments are refused through the installed server, with the replacement named.
+  {
+    const before = calls.length;
+    const refused = await client.callTool({ name: 'tracelab_document', arguments: { action: 'get_content', document_id: ids.document, page: 2 } });
+    assert.equal(refused.isError, true);
+    assert.match(refused.content[0].text, /^Invalid input: page: get_content no longer pages by passages\. Use offset and limit/);
+    assert.equal(calls.length, before, 'A refused get_content makes no request');
+    checks.push({ tool: 'document', action: 'get_content_old_paging_refused', links: 0, http: [], queries: [] });
+  }
   await check('document', { action: 'upload', project_id: ids.project, name: 'Document', content: Buffer.from(markdown).toString('base64'), content_type: 'text/markdown' }, ['POST /documents/upload'], { 'document.url': url('document') });
   await check('mission', { action: 'list' }, ['GET /missions'], { 'missions.0.url': url('mission') }, value => { assert.deepEqual(value.missions[0].references, references); assert.deepEqual(value.missions[0].expected_output_schema, outputDescriptor); });
   await check('mission', { action: 'get', mission_id: ids.mission }, [`GET /missions/${ids.mission}`], { url: url('mission') }, value => { assert.deepEqual(value.references, references); assert.deepEqual(value.context, mission.context); assert.deepEqual(value.expected_output_schema, outputDescriptor); });

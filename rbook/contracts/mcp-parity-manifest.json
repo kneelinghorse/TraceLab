@@ -858,7 +858,7 @@
       "mcp": "tracelab_document.get_content",
       "classification": "covered",
       "baseline": "covered",
-      "rationale": "DOCV-1 full-text read for the document page; get_content already supplies the same text to agents through the authenticated REST API."
+      "rationale": "The document page's full-text read. From package 3.0.0 document.get_content reads this same route, in parts for a long document (decision 690)."
     },
     {
       "id": "frontend/src/lib/api/documents.ts#documentsApi.getDocument:GET:/documents/{documentId}",
@@ -889,10 +889,10 @@
       "ui_consumers": [
         "frontend/src/pages/documents/[id].tsx"
       ],
-      "mcp": "tracelab_document.get_content",
-      "classification": "covered",
+      "mcp": null,
+      "classification": "rest-only-by-design",
       "baseline": "covered",
-      "rationale": "Existing action supplies this live UI operation through the authenticated REST API."
+      "rationale": "The page's passage list shows how a document was cut for search. Agents read the document's text with document.get_content, which from package 3.0.0 reads the stored text and no longer joins passages (decision 690), and get passage ids from search results."
     },
     {
       "id": "frontend/src/lib/api/documents.ts#documentsApi.listDocuments:GET:/documents",

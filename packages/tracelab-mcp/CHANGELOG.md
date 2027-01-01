@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased (3.0.0)
+
+- **Breaking:** `tracelab_document` `get_content` returns the document's stored
+  text, once. It used to join the document's passages, which overlap, so text
+  repeated where two passages met and text that no passage held was missing.
+  A long document now comes in parts counted in characters: `offset` (default
+  0) and `limit` (default 40,000, at most 200,000). The answer's `pagination`
+  holds `offset`, `limit`, `total_characters`, `next_offset` and `has_more`;
+  pass `next_offset` as the next `offset` to read on. `page` and `page_size`
+  are refused for this action, with a message that names the replacement, and
+  `pagination.page`, `page_size`, `total_chunks`, `total_pages` and
+  `continuation.next_page` are gone.
+- A document with no extracted text answers with an empty `content` and a
+  `note` that says so.
+- Against an API from before it could answer in parts, the package cuts the
+  part itself, so the action behaves the same.
+
 ## 2.2.2
 
 - Security fixes, with no change to the tools. The MCP SDK and the libraries it

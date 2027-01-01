@@ -289,6 +289,25 @@ export interface Document {
   chunks?: DocumentChunk[];
 }
 
+/**
+ * A document's stored text, from GET /documents/{id}/content.
+ *
+ * An API that can answer in parts returns `total_characters`, `offset` and
+ * `next_offset`, all counted in characters of the stored text as the API counts
+ * them (code points, not UTF-16 units). An older API returns the whole text and
+ * none of the three.
+ */
+export interface DocumentContentResponse {
+  id: string;
+  name: string;
+  mime_type?: string | null;
+  source_origin?: string | null;
+  content: string | null;
+  total_characters?: number;
+  offset?: number;
+  next_offset?: number | null;
+}
+
 export interface DocumentChunksResponse {
   data: DocumentChunk[];
   pagination: {
@@ -1007,6 +1026,22 @@ export class TraceLabClient {
    */
   async getDocument(documentId: string): Promise<Document> {
     return this.request<Document>('GET', `/api/v1/documents/${documentId}`);
+  }
+
+  /**
+   * Get a document's stored text, from `offset` and at most `limit` characters long
+   */
+  async getDocumentContent(
+    documentId: string,
+    offset = 0,
+    limit?: number
+  ): Promise<DocumentContentResponse> {
+    const params = new URLSearchParams({ offset: String(offset) });
+    if (limit !== undefined) params.set('limit', String(limit));
+    return this.request<DocumentContentResponse>(
+      'GET',
+      `/api/v1/documents/${documentId}/content?${params}`
+    );
   }
 
   /**
