@@ -50,7 +50,15 @@
     "the Settings toggle restores all ten, kept per browser and account": "met: unit tests for the storage and for two accounts in one browser; the browser test reloads and reads the choice back",
     "accessibility checks pass in both themes": "met, as above"
   },
-  "production": "not yet: filled in after the merge and the Post-Deploy Check",
+  "production": {
+    "merged_as": "2a170bf0 (pull request 448, squash), 2027-01-01",
+    "ci_before_merge": "all nine required checks passed on the pull request's last commit, c63e9deb",
+    "deploy": "Post-Deploy Check run 53216608413: wait-for-deploy succeeded and production-smoke succeeded. The API's health route and the web app's version route both report commit 2a170bf0.",
+    "route_walk_on_production": "the smoke's own record, checked at 2027-01-01T23:32:51Z: 15 map rows, 15 covered, 30 checks, 30 passed. Documents, Evidence, Collections, Relationships (/graph) and Saved searches each answered 200 at their own address, with and without a query string.",
+    "pages_fetched_without_signing_in": "/, /librarian, /missions, /reports, /projects, /documents, /evidence, /collections, /graph, /saved-searches and /settings each answered 200",
+    "served_code": "the scripts production serves for /settings contain the checkbox's label, its help text and the storage key tracelab.sidebar.v1, and the served stylesheet draws the admin rule with the stronger line colour",
+    "not_checked_on_production": "the sidebar as a signed-in person sees it was not rendered on production: this session does not sign in there. It was rendered from a production build of the same code by the browser tests in CI and locally, in both themes."
+  },
   "decisions": [
     693,
     698
