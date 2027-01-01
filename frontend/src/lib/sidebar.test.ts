@@ -27,6 +27,18 @@ describe("the choice to show every destination in the sidebar", () => {
     expect(readShowEveryDestination("bob")).toBe(true);
   });
 
+  it("does not hand a signed-in account the choice kept for no account", () => {
+    writeShowEveryDestination(true, null);
+    expect(Object.keys(localStorage)).toEqual(["tracelab.sidebar.v1:guest"]);
+    expect(readShowEveryDestination(null)).toBe(true);
+    expect(readShowEveryDestination("alice")).toBe(false);
+    // And an account's own choice is written under its own key only.
+    writeShowEveryDestination(false, null);
+    writeShowEveryDestination(true, "alice");
+    expect(readShowEveryDestination(null)).toBe(false);
+    expect(localStorage.getItem("tracelab.sidebar.v1:guest")).toBe("places");
+  });
+
   it("reads a value it did not write as off", () => {
     for (const stored of ["", "true", "1", "ALL", "all ", "{}"]) {
       localStorage.setItem(sidebarStorageKey("carol"), stored);

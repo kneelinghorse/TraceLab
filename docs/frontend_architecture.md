@@ -41,7 +41,7 @@ status. The Sprint 03 "Mission Protocol UI" notes this page replaces are in git 
 
 `_app.tsx` mounts `AuthProvider`, `RoleProvider`, `ThemeProvider` and `AppShell`; `_document.tsx`
 carries the theme bootstrap. Legacy routes redirect: `frontend/src/lib/route-migrations.json`
-(ten rows: one page, two live redirects, seven retired aliases) feeds `redirects()` in `frontend/next.config.ts`, and the canonical map is the
+(fifteen rows: six pages, two live redirects, seven retired aliases) feeds `redirects()` in `frontend/next.config.ts`, and the canonical map is the
 roadmap's Route Migration Map section. Redirects are covered by `frontend/tests/e2e/route-migration.spec.ts`.
 `/missions/queue` is retired: `missions/queue.tsx` deliberately returns 404 so
 `missions/[id].tsx` cannot interpret `queue` as a mission ID. Keep this tombstone
@@ -69,7 +69,7 @@ and the route-migration map together.
   "Show every destination in the sidebar" on Settings (Appearance) adds the other five. That choice is read
   through `lib/hooks/useSidebarChoice.ts` over `lib/sidebar.ts` and kept per user in this browser
   (`tracelab.sidebar.v1:<user id>`), the way the theme is. The toolbar's page name and the palette's
-  "Go to" list come from `allDestinations`, so they cover every page whatever the sidebar lists. The five
+  "Go to" list come from `allDestinations`, so they cover every destination whatever the sidebar lists. The five
   pages that left the sidebar are `page` rows in the route-migration map, so the production smoke checks
   that each still answers at its address (Sprint 69, S69-PLACES, decision #667).
 - **Themes.** `components/ThemeSelect.tsx` and `contexts/ThemeContext.tsx` over `lib/theme.ts` offer

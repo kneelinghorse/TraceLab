@@ -184,7 +184,7 @@ function AppearanceSection() {
           Show every destination in the sidebar
         </label>
         <p id="sidebar-choice-help" className="mt-2 text-sm text-muted">
-          Adds Documents, Evidence, Collections, Relationships and Saved searches to the five places. Search reaches every page either way. Kept for your account in this browser.
+          Adds Documents, Evidence, Collections, Relationships and Saved searches to the sidebar. Search finds them either way. Kept for your account in this browser.
         </p>
       </div>
     </section>

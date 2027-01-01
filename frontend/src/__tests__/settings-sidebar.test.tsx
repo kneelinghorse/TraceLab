@@ -55,6 +55,23 @@ describe("the sidebar choice on Settings", () => {
     expect(box).not.toBeChecked();
     expect(box).toHaveAccessibleDescription(/Documents, Evidence, Collections, Relationships and Saved searches/);
     expect(box).toHaveAccessibleDescription(/this browser/);
+    // Search finds those five. It does not find every page (Settings itself, for one), so the text does not say so.
+    expect(box).toHaveAccessibleDescription(/Search finds them either way/);
+    expect(box).not.toHaveAccessibleDescription(/every page|five places/);
+    expect(sidebarNames()).toEqual(FIVE);
+  });
+
+  it("follows a change made in another tab while the page is open", async () => {
+    await openSettings();
+    const fromAnotherTab = (stored: string) => act(() => {
+      localStorage.setItem(sidebarStorageKey("owner"), stored);
+      window.dispatchEvent(new StorageEvent("storage", { key: sidebarStorageKey("owner") }));
+    });
+    fromAnotherTab("all");
+    expect(choice()).toBeChecked();
+    expect(sidebarNames()).toEqual([...FIVE, ...OTHER]);
+    fromAnotherTab("places");
+    expect(choice()).not.toBeChecked();
     expect(sidebarNames()).toEqual(FIVE);
   });
 

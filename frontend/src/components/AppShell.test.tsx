@@ -177,6 +177,26 @@ describe("five places in the sidebar", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open navigation" }));
     const drawer = within(screen.getByRole("dialog", { name: "Navigation" })).getByRole("navigation", { name: "Main navigation" });
     expect(names(drawer)).toEqual([...FIVE, ...OTHER, ...ADMIN]);
+    expect(names(within(drawer).getByRole("group", { name: "Admin" }))).toEqual(ADMIN);
+  });
+
+  it("prints no count and draws no second dot when the other five are listed and have new entries", async () => {
+    mocks.activity.mission = 2; mocks.activity.evidence = 1; mocks.activity.report = 1;
+    writeShowEveryDestination(true, "alice");
+    shell();
+    expect((await within(sidebar()).findByRole("link", { name: "Missions, new results" })).getAttribute("href")).toBe("/missions");
+    expect(within(sidebar()).getByRole("link", { name: "Evidence", exact: true }).getAttribute("href")).toBe("/evidence");
+    expect(within(sidebar()).getByRole("link", { name: "Reports", exact: true }).getAttribute("href")).toBe("/reports");
+    expect(sidebar().textContent).toBe([...FIVE, ...OTHER].join(""));
+    expect(within(sidebar()).getAllByTestId("new-results-dot")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Open navigation" }));
+    const drawer = within(screen.getByRole("dialog", { name: "Navigation" })).getByRole("navigation", { name: "Main navigation" });
+    expect(drawer.textContent).toBe([...FIVE, ...OTHER].join(""));
+    expect(within(drawer).getAllByTestId("new-results-dot")).toHaveLength(1);
+    // One dot in the sidebar and one in the drawer, both on Missions, and no count anywhere.
+    const dots = screen.getAllByTestId("new-results-dot");
+    expect(dots.map(dot => dot.closest("a")?.getAttribute("href"))).toEqual(["/missions", "/missions"]);
+    expect(screen.queryAllByTestId("new-count")).toHaveLength(0);
   });
 
   it("leaves another account in the same browser at five", () => {
@@ -216,12 +236,15 @@ describe("five places in the sidebar", () => {
       mocks.router.pathname = pathname;
       mocks.role.isAdmin = true;
       const view = shell();
+      const current = () => within(sidebar()).getAllByRole("link").filter(link => link.getAttribute("aria-current") === "page").map(link => link.textContent);
       expect(within(screen.getByRole("banner")).getByText(title, { exact: true })).toBeTruthy();
+      expect(current()).toEqual([title]);
       view.unmount();
       mocks.role.isAdmin = false;
       shell();
       expect(within(screen.getByRole("banner")).queryByText(title, { exact: true })).toBeNull();
       expect(within(screen.getByRole("banner")).getByText("Workspace")).toBeTruthy();
+      expect(current()).toEqual([]);
     });
 
   it("marks no sidebar entry current on a page that left the sidebar, and marks it once the page is back", () => {
