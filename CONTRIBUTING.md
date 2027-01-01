@@ -31,7 +31,7 @@ The full serialized backend lane and its documented quarantine are defined in [b
 
 ## Frontend
 
-Use Node.js 22.12 or newer:
+Use Node.js 22.22.2 or newer. The app itself builds and runs on 22.12, but the DOM library the unit tests use needs 22.22.2 (or 24.15 on the 24 line):
 
 ```bash
 cd frontend
@@ -46,7 +46,7 @@ When changing dependencies, run `npm install` in `frontend/` and commit `package
 
 The production-build gate runs after `npm ci --omit=dev`, so TypeScript, its declarations and the CSS build tools are explicit `dependencies`. Test runners and lint tools stay in `devDependencies`; the build must not depend on Next.js auto-installing missing tools, which CI disables.
 
-If an older npm crashes with `Cannot read properties of null (reading 'edgesOut')` while resolving Vitest's optional peers, run `npx --yes npm@11 install` to regenerate the lockfile. This is an [npm resolver issue](https://github.com/npm/cli/issues/9787); do not bypass peer checks with `--legacy-peer-deps` or force unrelated upgrades. Fresh `npm install` and `npm ci` with the committed lockfile are verified on Node 22.23.3 / npm 10.9.9.
+If an older npm crashes with `Cannot read properties of null (reading 'edgesOut')` while resolving Vitest's optional peers, run `npx --yes npm@11 install` to regenerate the lockfile. This is an [npm resolver issue](https://github.com/npm/cli/issues/9787); do not bypass peer checks with `--legacy-peer-deps` or force unrelated upgrades. `npm ci` with the committed lockfile is verified on Node 22.24.0 / npm 10.9.9, which is what CI runs. npm 11 also writes a `libc` field on platform-specific packages that npm 10 does not; after regenerating with npm 11, run `npx --yes npm@10.9.9 install --package-lock-only` so the lockfile stays in the form CI's npm writes.
 
 Browser checks build and start the production frontend automatically:
 

@@ -110,7 +110,21 @@
     678,
     680
   ],
-  "production": "not yet: recorded after the pull request is merged and deployed",
+  "production": {
+    "merged_as": "11b380fa, 2027-01-01, squash of pull request 444",
+    "deploy": "Post-Deploy Check run 53191705631 waited until the API and the frontend both served 11b380fa, then the production smoke suite passed. The health endpoint reported healthy on that commit and the reconciler's first run after the deploy reported ok",
+    "watch_on_main": "run 53191705554, started by the push: python job green, root lockfile green, the three other lockfile jobs red as on the pull request",
+    "refusals": "8 of 8 from a script that holds no credential: health 200 on the new commit; four forged tokens refused with 401 (signed with a junk secret, signed with an empty secret, unsigned with alg none, not a token); no credentials 401; an invented API key 401; sign-in for an invented account at a reserved domain 401",
+    "key_call": "through the MCP client that sessions on this machine use (package 2.1.2 behind the hub): the project list returned 200",
+    "pdf": {
+      "project": "a new fixture project, Sprint 69 acceptance (50aa8bd4-d030-404f-8998-04b8387e1488), created through the same client",
+      "found_by_search": "a two-page PDF of 3,830 bytes was stored intact, 2,782 characters were extracted (the same count as a local run of the same file), it became one passage, the passage was embedded, and search returned it first with the sentence written into the file, both inside the project and across the whole library (score 0.595 against 0.301 for the next result)",
+      "first_attempt": "the 2,088-byte PDF from the local proof was stored intact and 256 characters were extracted, but it became no passage and so cannot be found by search: the passage splitter drops any text under 500 tokens (app/services/chunking.py, unchanged since March 2026; the app's own splitter gives the same result locally, 64 tokens and no passage). That is the defect S69-INDEX is planned to remove, not an effect of this change. The document stays in the fixture project as a live example for that mission; this client cannot delete"
+    },
+    "request_log": "the new deployment's first four minutes: 21 requests, 12 answered 2xx, 7 answered 401 (all from the refusal script), 2 answered 502. Both 502s came in its first 16 seconds with 'connection refused' from the new instance: it was given traffic before the server was listening, because the start command runs the migrations first and the API service has no health check path in .railway/railway.ts (the frontend has one). Follow-up 511",
+    "not_exercised_on_production": "a wrong password for a real account, which would mean typing a password into production; it was exercised on the local stack",
+    "still_owed": "one real sign-in on production after the deploy. The agent that built this does not enter passwords on production, so the operator signs in once and it is confirmed from the request log. The mission stays open until then"
+  },
   "independent_review": {
     "how": "two separate agents, one after the other, read the change before commit, each told to break it and report only what it ran",
     "first_pass": {
@@ -150,6 +164,15 @@
   "decisions_note": "680 is the watch's rule; it replaces 679, which replaced 676, after the two reviews",
   "follow_ups": [
     508,
-    509
-  ]
+    509,
+    511
+  ],
+  "ci_on_the_pull_request": {
+    "pull_request": 444,
+    "required_checks": "nine of nine passed: backend-suite, backend-integration, ruff-diff, lint, type-check, vitest, build-frontend-production, mcp-package, Secret Scan",
+    "backend_suite": "3369 passed, 4 skipped, 12 deselected on Ubuntu, the same counts as the local run",
+    "integration_suite": "172 passed, 3 skipped",
+    "installed_is_audited": "the new step that compares the installed packages with constraints.txt passed",
+    "watch": "python job green with three advisories listed as having no fixed release; root lockfile green; the three other lockfile jobs red with 31, 57 and 34 findings, every one printed with the reason that the newest release is not listed as affected. The same colours as the local first reading"
+  }
 }
