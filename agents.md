@@ -107,9 +107,10 @@ Any feature that reads a new environment variable is NOT done until that var is 
 ## Build & Development Commands
 ### Core FastAPI Service
 ```bash
-# Install Python deps (uses pyproject.toml via editable install)
+# Install Python deps at the pinned, audited versions (pyproject.toml declares them,
+# constraints.txt pins them; after changing a dependency run scripts/update_constraints.sh)
 python3.11 -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev,test]"
+pip install -e ".[dev,test]" -c constraints.txt
 
 # Run locally
 uvicorn app.main:app --reload --host 0.0.0.0 --port 8000

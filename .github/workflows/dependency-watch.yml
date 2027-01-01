@@ -1,0 +1,109 @@
+# ABOUTME: Audits constraints.txt and every tracked npm lockfile, weekly and whenever a dependency file changes.
+# ABOUTME: Turns red on an advisory that has a published fix and no dated exception; the audit output is never filtered.
+
+name: Dependency Watch
+
+on:
+  schedule:
+    # Mondays 06:17 UTC. GitHub disables scheduled workflows in a public repository
+    # after 60 days without activity; after a long quiet spell, enable this one again.
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+  push:
+    branches: ["main"]
+    paths:
+      - "constraints.txt"
+      - "pyproject.toml"
+      - "**/package.json"
+      - "**/package-lock.json"
+      - ".github/dependency-audit-exceptions.json"
+      - ".github/workflows/dependency-watch.yml"
+      - "scripts/dependency_watch.py"
+  pull_request:
+    # Keep this list the same as the one above.
+    paths:
+      - "constraints.txt"
+      - "pyproject.toml"
+      - "**/package.json"
+      - "**/package-lock.json"
+      - ".github/dependency-audit-exceptions.json"
+      - ".github/workflows/dependency-watch.yml"
+      - "scripts/dependency_watch.py"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  python:
+    name: python
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install the audit tool
+        run: pip install pip-audit==2.10.1
+      - name: Audit constraints.txt (the tool's full output)
+        # The exit status is ignored here on purpose: the next two steps decide the colour,
+        # and a failure to produce a report fails there.
+        run: pip-audit --no-deps --disable-pip -r constraints.txt --desc on || true
+      - name: Audit constraints.txt to JSON
+        run: pip-audit --no-deps --disable-pip -r constraints.txt --format json --output "$RUNNER_TEMP/pip-audit.json" || true
+      - name: Decide
+        run: python scripts/dependency_watch.py pip --audit-json "$RUNNER_TEMP/pip-audit.json" --constraints constraints.txt
+
+  lockfiles:
+    name: find npm lockfiles
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      dirs: ${{ steps.list.outputs.dirs }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - id: list
+        name: List every tracked package-lock.json
+        run: |
+          dirs="$(python scripts/dependency_watch.py lockfiles)"
+          echo "$dirs"
+          echo "dirs=$dirs" >> "$GITHUB_OUTPUT"
+
+  npm:
+    name: npm (${{ matrix.dir }})
+    needs: lockfiles
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        dir: ${{ fromJson(needs.lockfiles.outputs.dirs) }}
+    env:
+      LOCKFILE_DIR: ${{ matrix.dir }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Audit the lockfile (the tool's full output)
+        # The exit status is ignored here on purpose: the next two steps decide the colour,
+        # and a failure to produce a report fails there.
+        run: cd "$LOCKFILE_DIR" && npm audit --package-lock-only || true
+      - name: Audit the lockfile to JSON
+        run: cd "$LOCKFILE_DIR" && npm audit --package-lock-only --json > "$RUNNER_TEMP/npm-audit.json" || true
+      - name: Decide
+        run: python scripts/dependency_watch.py npm --audit-json "$RUNNER_TEMP/npm-audit.json" --scope "npm:$LOCKFILE_DIR"

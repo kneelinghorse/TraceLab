@@ -32,7 +32,9 @@ jobs:
           python-version: "3.11"
       - name: Install dependencies
         timeout-minutes: 5
-        run: pip install -e '.[dev,test]'
+        run: pip install -e '.[dev,test]' -c constraints.txt
+      - name: Check the installed packages are the audited ones
+        run: python scripts/dependency_watch.py installed
       - name: Run serialized backend suite
         shell: bash
         run: |

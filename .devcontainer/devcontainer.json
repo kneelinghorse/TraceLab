@@ -10,7 +10,7 @@
     "ghcr.io/devcontainers/features/git:1": {}
   },
   "forwardPorts": [8000, 3000, 5433, 6333],
-  "postCreateCommand": "pip install -e '.[dev,test]' && cd frontend && npm ci",
+  "postCreateCommand": "pip install -e '.[dev,test]' -c constraints.txt && cd frontend && npm ci",
   "customizations": {
     "vscode": {
       "extensions": [

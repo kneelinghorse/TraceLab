@@ -1,6 +1,6 @@
 # TraceLab — Roadmap: Open TraceLab (Sprints 66–68)
 
-**Status:** Living document. Authoritative for INTENT; the Reasonbook record (formerly CMOS) is authoritative for STATUS.
+**Status:** Closed to new sprint sections on 2027-01-01, when Sprint 68 closed. It stays authoritative for the INTENT of Sprints 66–68; the Reasonbook record (formerly CMOS) is authoritative for STATUS. Sprint 69 onward is planned in a successor roadmap, which is committed with Sprint 69's third mission.
 **Opened:** 2026-10-13, at Sprint 66 planning (session PS-2026-10-13-003).
 **Predecessor:** [roadmap-sprints-57-60-the-librarian.md](roadmap-sprints-57-60-the-librarian.md), which carried Sprints 57–65 and is now closed to new sprint sections.
 **Guiding template:** [roadmap_template.md](roadmap_template.md).
@@ -132,7 +132,9 @@ Cleanup disabled the temporary account and verified denial for both its existing
 
 ## Monday 2026-10-19 — the share-out
 
-## Sprint 68 — After the share-out (active)
+## Sprint 68 — After the share-out (opened 2026-10-20, closed 2027-01-01, four of four)
+
+**Outcome:** four missions, all merged and deployed: S68-SMOKE (PR #441), S68-INTAKE and S68-PYTEST (PR #442) and S68-RB4 (PR #443). Nothing was reported from the share-out, so no mission answered it. The advisory recheck planned here did not happen and is carried to Sprint 69.
 
 The 2026-10-31 resume confirmed that Sprint 67 is closed. Its singular Reports
 count fix and stranded closeout receipt are already merged. S68-SMOKE also
@@ -157,17 +159,20 @@ completed through PR #441, pinning the browser runners to Ubuntu 24.04.
 **S68-PYTEST — restore benchmark compatibility** completed in PR #442 as a bounded CI prerequisite
 found during intake validation. Fresh CI selected pytest 9.2, whose internal
 node-id change breaks pytest-benchmark 5.3 before the throughput test runs.
-Constrain test-only pytest below 9.2 until the plugin supports it; reproduce the
-failure and passing unchanged benchmark in a clean environment, then rerun the
-full backend gate. Keep all tests enabled and runtime dependencies unchanged.
+Test-only pytest is constrained below 9.2 until the plugin supports it (decision
+#651). The failure, and the unchanged benchmark passing under the constraint, were
+reproduced in a clean environment, and the full backend gate ran again. All tests
+stay enabled and runtime dependencies are unchanged. Removing the cap is follow-up
+#495, carried to Sprint 69.
 
 The record migration below remains separate. The two older outage-affected
 missions (M7 and RB-MA1) and S103's STIG-008 now report materialization ready and
 search_ready=true through the live MCP status verb. This does not establish
-current OpenAI account balance or refund settlement.
+current OpenAI account balance or refund settlement; that check is follow-up
+#494, carried to Sprint 69.
 
 - **S68-RB4: move the record to Reasonbook 4.0's folder** (messages `960040b8` and `9c5b4fc2`).
-  - The live record has moved; recovery verification on November 5 found an official November 3 snapshot with identical rows in all seven core tables. Reasonbook 4.12 reports no pending migration or blocker, and dashboard registration points to the new database. PR #443 integrates the tracked readers and fixes local compiler provenance hashes; required CI gates merge. No other session was stopped. See the [migration receipt](../reports/sprint-68/S68-RB4/receipt.md).
+  - The live record has moved; recovery verification on November 5 found an official November 3 snapshot with identical rows in all seven core tables. Reasonbook 4.12 reports no pending migration or blocker, and dashboard registration points to the new database. PR #443 integrates the tracked readers and fixes local compiler provenance hashes. It merged on 2026-11-06 as `ddf3de16`, and all eight main workflows, Post-Deploy Check included, passed on that commit. No other session was stopped. See the [migration receipt](../reports/sprint-68/S68-RB4/receipt.md).
   - Docs-only apply and full preview were preserved on November 1. The later apply was recovered from its snapshot, not repeated; its process preflight was not observed in this chat. The snapshot has zero active sessions. Never stop another session's process.
   - The same change updates every reference outside `app/`:
     - `tests/conftest.py:71`, which loads `rbook/scripts/pytest_telemetry_plugin.py`;
@@ -181,10 +186,12 @@ current OpenAI account balance or refund settlement.
     - the agent rules.
 
     This list is a starting point. The mission is done when `git grep cmos/` finds only historical text kept on purpose; the receipt inventories those matches.
-  - Core record rows and counts match the pre-migrate snapshot. Dashboard inbox count is unchanged; the receipt distinguishes remote, user-scoped sent-message evidence from SQLite preservation. CI must stay green.
-- What people hit at the share-out.
-- Recheck the two build-tool advisories carried from S66-SECURITY: `braces` GHSA-vfj7-8cjw-p6xm has no published patch as of 2026-10-13; selector-parser GHSA-rj75-hqrm-r3gf is fixed in 7.1.6, outside Tailwind 3/typography's declared 6.x ranges. Prefer upstream compatible fixes; otherwise scope a deliberate toolchain migration with OODS compatibility and theme/browser verification. Revisit sooner if a feature would parse user-controlled CSS or glob patterns. The security receipt preserves the nonzero audit counts and dependency paths.
-- DeepSearch's opening, if it is not done by Monday. That work is owned by DeepSearch, as are the quality follow-ups named at the Sprint 64 and 65 closes.
+  - Core record rows and counts match the pre-migrate snapshot. Dashboard inbox count is unchanged; the receipt distinguishes remote, user-scoped sent-message evidence from SQLite preservation.
+- **What people hit at the share-out:** nothing was reported. Derek, 2027-01-01 (decision #664): "no not officially, we had one possible legal prospect but have not heard back". Nobody outside him has officially asked for TraceLab or tried it since October. A read-only look at production on 2026-12-31 agrees as far as it can show: since 2026-10-19 only the owner has signed in, and every mission, document, report, project and ledger entry written since belongs to the owner.
+- **Not done: the recheck of the two build-tool advisories carried from S66-SECURITY** (`braces` GHSA-vfj7-8cjw-p6xm and selector-parser GHSA-rj75-hqrm-r3gf). No mission took it up in this sprint, and the Tailwind 4 migration chosen for it in October (decision #642) did not happen. It is follow-up #490, carried to Sprint 69, whose dependency maintenance takes it up by another route (decision #666 replaces #642). The security receipt preserves the nonzero audit counts and dependency paths as they stood in October.
+- DeepSearch's opening is DeepSearch's own work, as are the quality follow-ups named at the Sprint 64 and 65 closes. Neither is carried here.
+
+**Carry-forward:** follow-ups #490 (the two build-tool advisories), #494 (the October incident's tail: OpenAI balance and refund, and worker receipt acknowledgments) and #495 (the pytest cap) go to Sprint 69.
 
 ---
 
@@ -246,6 +253,8 @@ Add to this list rather than resolving items silently. Questions 1–4 were answ
 ---
 
 ## Change Log
+
+- **2027-01-01 UTC, Sprint 68 closed (four of four).** The section above is rewritten as outcome. All four missions were already merged and deployed: `ddf3de16` is the last, and the scheduled Production Smoke has passed on it through 2027-01-01. Nothing was reported from the share-out (decision #664). The advisory recheck did not happen; it and two other follow-ups (#490, #494, #495) are carried to Sprint 69. The receipt re-check before the close found every cited file, rule, workflow pin and retained path still in the tree, and one stale line, the S68-INTAKE receipt's release state, which is annotated in place. This document is now closed to new sprint sections.
 
 - **2026-10-31, Sprint 68 resumed from the inbox.** Confirmed Sprint 67 and
   S68-SMOKE were already closed; added the bounded S68-INTAKE mission above.

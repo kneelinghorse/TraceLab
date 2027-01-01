@@ -30,6 +30,6 @@ jobs:
         with:
           python-version: "3.11"
       - name: Install dependencies
-        run: pip install -e '.[dev,test]'
+        run: pip install -e '.[dev,test]' -c constraints.txt
       - name: Run integration tests with testcontainers
         run: pytest tests/integration -v

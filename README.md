@@ -69,7 +69,7 @@ Stop the UI with Ctrl-C. In that same terminal (where `COMPOSE_PROJECT_NAME` is 
 docker compose -f docker-compose.dev.yml down
 ```
 
-See the [local development guide](docs/local-development.md) for separate service startup and the [authentication guide](docs/authentication.md) for account and deployment configuration. Python dependencies come from `pyproject.toml`; contributor installation uses `pip install -e '.[dev,test]'`.
+See the [local development guide](docs/local-development.md) for separate service startup and the [authentication guide](docs/authentication.md) for account and deployment configuration. Python dependencies are declared in `pyproject.toml` and pinned in `constraints.txt`; contributor installation uses `pip install -e '.[dev,test]' -c constraints.txt`.
 
 ## Repository map
 

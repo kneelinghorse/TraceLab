@@ -60,6 +60,66 @@ exercise both production and local-proxy branches: only the two exact viewed PUT
 are fulfilled locally, while other mutations abort before production transport.
 The shell smoke defaults to Light/Dark at 390, 820 and 1440 pixels.
 
+## Pinned Python packages and the dependency watch (S69-PATCH-API)
+
+`constraints.txt` pins every Python package that `pip install -e '.[dev,test]'`
+resolves. The image build (`Dockerfile`) and both backend workflows install with
+`-c constraints.txt`, and `backend-suite` then runs
+`python scripts/dependency_watch.py installed`, which fails when the installed
+packages differ from the file in either direction. After changing a dependency in
+`pyproject.toml`, regenerate the file with `scripts/update_constraints.sh` (it
+resolves inside a clean container of the image's base) and commit both.
+
+`.github/workflows/dependency-watch.yml` runs every Monday, on demand, and whenever
+a dependency file changes. It is not a required check. It runs `pip-audit` on
+`constraints.txt` and `npm audit` on every tracked `package-lock.json` (one job per
+lockfile, found by listing them), prints each tool's output in full, and then lets
+`scripts/dependency_watch.py` decide the colour:
+
+- red for an advisory that has a published fix and no exception; for a package
+  reported as malicious and not covered by an exception; for an exception whose
+  re-check date has passed; for an audit report or exceptions file that cannot be
+  read, or an audit that did not cover every pin; and for a question about a fix
+  that could not be answered;
+- green otherwise. Advisories with no published fix are printed, not failed.
+
+"Has a published fix" is not taken from the audit tools alone. pip-audit can lose a
+fix when it folds two records of one advisory together, and npm's "fix available"
+only says whether the current dependency ranges can reach a fix (a parent package
+that pins the affected version makes npm answer no while a fixed release exists).
+So for every advisory a tool leaves without a fix, the script asks the package
+registry (PyPI or npm) for the newest release and the OSV database which advisories
+apply to it:
+
+- an advisory that applies to the installed version and not to the newest release
+  has a published fix;
+- the database's answer is cross-checked, because its query ignores an upper bound
+  it stores beside some ranges: a newest release outside that bound, or outside the
+  range npm prints in its own report, is not affected, so a fix is published;
+- when the newest release is affected, a later fixed version that the registry
+  really offers still counts as a fix, and so does an affected stretch that ends
+  before the newest release;
+- when the registry or the database gives no answer, or a version or range cannot
+  be read, the advisory counts as fixable and the run is red: run it again.
+
+The watch covers the packages this project asks for. It does not cover the base
+image's own contents: its operating-system packages, and the `pip`, `setuptools`
+and `wheel` that come with it.
+
+To leave a red finding in place for a while, add an entry to
+`.github/dependency-audit-exceptions.json`: `id` (the advisory id the watch prints
+first on that line; an alias in the brackets after it does not match), `package`
+(for npm, spelled exactly as npm spells it), `scope` (`python` or
+`npm:<lockfile folder>`), `reason`, `added` and `recheck_by` (both `YYYY-MM-DD`).
+`recheck_by` may be at most 90 days after `added`. The watch turns red the day
+after `recheck_by`, whether or not the advisory is still there. An exception is the
+only way past a red finding, a malware report included (a wrong flag does happen),
+and every covered finding is printed in full on every run.
+
+GitHub disables scheduled workflows in a public repository after 60 days without
+activity. After a long quiet spell, check that this workflow is still enabled
+(`gh workflow list --all`) and enable it again if not.
+
 ## 2026-08-21 post-PEDR-1C baseline
 
 | Lane | Command | Result |
