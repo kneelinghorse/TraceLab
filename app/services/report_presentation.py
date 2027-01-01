@@ -8,6 +8,7 @@ from app.models.evidence_ledger import LedgerEntry, LedgerNote
 from app.models.mission import Mission
 from app.models.project import Project
 from app.models.report import Report
+from app.services.auto_report import mission_report_text
 from app.services.evidence_ledger import evidence_access_filter
 from app.services.evidence_scope import evidence_href, readable_evidence, scoped_query
 
@@ -23,6 +24,20 @@ def report_notes(db: Session, user: AuthenticatedUser, reports: list[Report]) ->
     if scope is not None:
         notes = notes.filter(scope)
     return {note.id: note for note in notes.all()}
+
+
+def report_text(db: Session, user: AuthenticatedUser, report: Report) -> str:
+    """Return a report's text as this reader gets it.
+
+    For the copy the server wrote for a mission that is the mission's result
+    text, and the result is the mission's: it is returned only to a reader who
+    may read that mission. Anyone else, and every other report, gets the stored
+    text. Never use the report's own read grant for the mission.
+    """
+    mission = scoped_query(db, user, Mission).filter(
+        Mission.result_report_id == report.id,
+    ).order_by(Mission.id).first()
+    return mission_report_text(report, mission)
 
 
 def report_labels(db: Session, user: AuthenticatedUser, reports: list[Report]) -> dict:
