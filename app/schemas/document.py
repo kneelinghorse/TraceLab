@@ -107,7 +107,12 @@ class DocumentRead(DocumentReadBase):
 
 
 class DocumentContentRead(BaseModel):
-    """Full extracted text of one document, fetched on demand."""
+    """Extracted text of one document, fetched on demand: all of it, or one window.
+
+    ``offset`` and ``next_offset`` count characters of the stored text. A reader
+    that asks for windows starts each one at the last answer's ``next_offset``,
+    which is null when the text has ended, and so reads every character once.
+    """
 
     id: UUID
     name: str
@@ -115,6 +120,9 @@ class DocumentContentRead(BaseModel):
     source_origin: str | None = None
     content: str | None = None
     links: list[DocumentLink] = []
+    total_characters: int = 0
+    offset: int = 0
+    next_offset: int | None = None
 
     model_config = ConfigDict(from_attributes=True)
 

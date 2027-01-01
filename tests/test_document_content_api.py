@@ -127,6 +127,9 @@ def test_content_returns_the_full_text_without_raw_bytes(client, db_session, aut
         "source_origin": "upload",
         "content": text,
         "links": [],
+        "total_characters": len(text),
+        "offset": 0,
+        "next_offset": None,
     }
 
 
@@ -151,6 +154,115 @@ def test_content_is_null_when_nothing_was_extracted(client, db_session, auth_hea
     document = _document(db_session, _project(db_session), content=None)
     payload = client.get(f"{API}/{document.id}/content", headers=auth_headers).json()
     assert payload["content"] is None
+
+
+# ---------------------------------------------------------------------------
+# Reading the stored text in windows: ?offset= and ?limit=, both in characters
+# ---------------------------------------------------------------------------
+
+
+def _read_in_windows(client, headers, document_id, limit: int) -> list[dict]:
+    """Read a document window by window, each starting where the last said the next starts."""
+    windows, offset = [], 0
+    while offset is not None:
+        response = client.get(f"{API}/{document_id}/content", params={"offset": offset, "limit": limit}, headers=headers)
+        assert response.status_code == 200, response.text
+        windows.append(response.json())
+        offset = windows[-1]["next_offset"]
+        assert len(windows) < 5000, "next_offset must move forward"
+    return windows
+
+
+def test_windows_join_back_into_the_stored_text_exactly(client, db_session, auth_headers):
+    text = "".join(f"Sentence {n} says something no other sentence says. " for n in range(1, 400))
+    document = _document(db_session, _project(db_session), content=text)
+
+    windows = _read_in_windows(client, auth_headers, document.id, 1000)
+
+    assert "".join(w["content"] for w in windows) == text
+    assert [w["offset"] for w in windows] == list(range(0, len(text), 1000))
+    assert all(len(w["content"]) == 1000 for w in windows[:-1])
+    assert all(w["total_characters"] == len(text) for w in windows)
+    assert windows[-1]["next_offset"] is None
+    # Nothing is stored twice where two windows meet: a passage appears as often as in the source.
+    joined = "".join(w["content"] for w in windows)
+    for start in range(0, len(text) - 200, 137):
+        passage = text[start:start + 200]
+        assert joined.count(passage) == text.count(passage)
+
+
+def test_a_window_is_measured_in_characters_not_bytes(client, db_session, auth_headers):
+    text = "é🙂字" * 40 + "\n"
+    document = _document(db_session, _project(db_session), content=text)
+    windows = _read_in_windows(client, auth_headers, document.id, 7)
+    assert "".join(w["content"] for w in windows) == text
+    assert all(len(w["content"]) == 7 for w in windows[:-1])
+    assert windows[0]["total_characters"] == len(text) == 121
+
+
+def test_an_offset_without_a_limit_returns_the_rest(client, db_session, auth_headers):
+    text = "0123456789" * 30
+    document = _document(db_session, _project(db_session), content=text)
+    payload = client.get(f"{API}/{document.id}/content", params={"offset": 25}, headers=auth_headers).json()
+    assert payload["content"] == text[25:]
+    assert payload["offset"] == 25 and payload["next_offset"] is None and payload["total_characters"] == 300
+
+
+def test_a_limit_without_an_offset_returns_the_start(client, db_session, auth_headers):
+    text = "0123456789" * 30
+    document = _document(db_session, _project(db_session), content=text)
+    payload = client.get(f"{API}/{document.id}/content", params={"limit": 25}, headers=auth_headers).json()
+    assert payload["content"] == text[:25]
+    assert payload["offset"] == 0 and payload["next_offset"] == 25
+
+
+@pytest.mark.parametrize("offset", [300, 301, 10_000])
+def test_an_offset_at_or_past_the_end_returns_no_text(client, db_session, auth_headers, offset):
+    document = _document(db_session, _project(db_session), content="0123456789" * 30)
+    payload = client.get(f"{API}/{document.id}/content", params={"offset": offset, "limit": 50}, headers=auth_headers).json()
+    assert payload["content"] == "" and payload["next_offset"] is None and payload["total_characters"] == 300
+
+
+def test_a_window_that_ends_exactly_at_the_end_is_the_last(client, db_session, auth_headers):
+    document = _document(db_session, _project(db_session), content="0123456789" * 30)
+    payload = client.get(f"{API}/{document.id}/content", params={"offset": 250, "limit": 50}, headers=auth_headers).json()
+    assert payload["content"] == "0123456789" * 5 and payload["next_offset"] is None
+
+
+@pytest.mark.parametrize("params", [{"offset": -1}, {"limit": 0}, {"limit": -5}, {"offset": "ten"}, {"limit": "all"}])
+def test_bad_window_arguments_are_refused(client, db_session, auth_headers, params):
+    document = _document(db_session, _project(db_session), content="text")
+    assert client.get(f"{API}/{document.id}/content", params=params, headers=auth_headers).status_code == 422
+
+
+def test_a_limit_larger_than_the_text_returns_all_of_it(client, db_session, auth_headers):
+    document = _document(db_session, _project(db_session), content="0123456789" * 30)
+    payload = client.get(f"{API}/{document.id}/content", params={"limit": 10**12}, headers=auth_headers).json()
+    assert len(payload["content"]) == 300 and payload["next_offset"] is None
+
+
+def test_an_empty_text_is_not_the_same_as_no_text(client, db_session, auth_headers):
+    document = _document(db_session, _project(db_session), content="")
+    payload = client.get(f"{API}/{document.id}/content", params={"limit": 10}, headers=auth_headers).json()
+    assert payload["content"] == "" and payload["total_characters"] == 0 and payload["next_offset"] is None
+
+
+def test_a_document_with_no_text_has_no_windows(client, db_session, auth_headers):
+    document = _document(db_session, _project(db_session), content=None)
+    payload = client.get(f"{API}/{document.id}/content", params={"offset": 0, "limit": 100}, headers=auth_headers).json()
+    assert payload["content"] is None
+    assert payload["total_characters"] == 0 and payload["next_offset"] is None
+
+
+def test_a_window_is_refused_to_a_reader_outside_the_project(client, db_session, rbac_on):
+    outsider = _user(db_session)
+    space = Workspace(name="Someone else's space")
+    db_session.add(space)
+    db_session.commit()
+    document = _document(db_session, _project(db_session, owner=None, workspace=space), content="zebra crossing")
+    response = client.get(f"{API}/{document.id}/content", params={"offset": 0, "limit": 3}, headers=_bearer(outsider))
+    assert response.status_code == 403
+    assert "zeb" not in response.text
 
 
 def test_links_include_only_readable_report_and_mission(client, db_session, rbac_on):
