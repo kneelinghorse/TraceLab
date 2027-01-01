@@ -87,7 +87,7 @@
     "whole_backend_suite": "3,448 passed, 4 skipped, 12 deselected (the quarantine list), run as CI runs it in a separate copy of the tree at the last code commit, before this receipt was added. The first version's run was 3,416 passed. A run one commit before that failed one test: the presentation contract requires every API field to be mapped, and the three new fields were not. They are now (rbook/contracts/oods-object-model.json).",
     "mutations": "the independent review ran 43 mutations of the first version against its tests: 37 were caught, 3 were equivalent to the original code, and 3 survived (the order linked missions are read in, the wrong one of two linked missions, and the text export ignoring who is reading). After the fixes each of those three was made again by hand and each fails a test.",
     "pinned_linter": "passes on every changed file; no file changed only in formatting",
-    "package_side": "on its branch: 205 unit tests pass (25 new, all failing first), both parity scripts pass (128 advertised arguments, no gaps), and the installed-package check passes 74 checks, one of them the refusal of the old paging through the installed server"
+    "package_side": "on its branch, after its own independent review: 238 unit tests pass (58 in the new file), the four parity checks pass (128 advertised arguments, no gaps), and the installed-package check passes 75 checks through a real MCP client. The reviewer's 47 mutations left 12 surviving; those and one more were made by hand after the new tests and each fails one. Decision 697."
   },
   "local_stack": {
     "what_it_is": "the API run from this branch, with its own PostgreSQL 15 and vector store in two containers, migrations applied from empty, access control on, the background reconciler off, and a stand-in for the embedding provider that turns text into a hashed bag of words. Nothing was read from the project's .env. The MCP client is the SDK's own, driving the built package over stdio.",
@@ -170,9 +170,115 @@
     ],
     "found_and_left": "see found_and_not_changed; two further findings that predate this work are recorded as next step 516 in the project record"
   },
-  "production_after": "not yet: read and export of the same three December reports, and one submit that says \"without\", are checked after this pull request is deployed",
+  "production_after": {
+    "deployed": "merged as 8c4f2309 on 2027-01-01; the Post-Deploy Check and its production smoke passed, and the API and the web app both report that commit",
+    "how": "read-only, through the MCP client with the sign-in already stored on this machine: the same three December reports as before the change. Lengths only were kept.",
+    "three_december_reports": [
+      {
+        "report_created": "2026-12-31",
+        "result_document_characters": 22931,
+        "report_read_characters_before_and_after": [
+          625,
+          22932
+        ],
+        "report_read_share_of_document_before_and_after": [
+          0.0273,
+          1
+        ],
+        "report_read_is_the_documents_text": true,
+        "export_md_characters_before_and_after": [
+          743,
+          23050
+        ],
+        "export_md_holds_the_documents_text": true,
+        "export_txt_characters_before_and_after": [
+          856,
+          23163
+        ],
+        "export_json_characters_before_and_after": [
+          5690,
+          28507
+        ],
+        "document_read_by_the_branch_package": {
+          "calls": 1,
+          "passages_of_200_characters_examined": 454,
+          "of_which_repeated_beyond_the_source": 0
+        }
+      },
+      {
+        "report_created": "2026-12-31",
+        "result_document_characters": 37109,
+        "report_read_characters_before_and_after": [
+          744,
+          37110
+        ],
+        "report_read_share_of_document_before_and_after": [
+          0.02,
+          1
+        ],
+        "report_read_is_the_documents_text": true,
+        "export_md_characters_before_and_after": [
+          978,
+          37344
+        ],
+        "export_md_holds_the_documents_text": true,
+        "export_txt_characters_before_and_after": [
+          1207,
+          37573
+        ],
+        "export_json_characters_before_and_after": [
+          6494,
+          43760
+        ],
+        "document_read_by_the_branch_package": {
+          "calls": 1,
+          "passages_of_200_characters_examined": 737,
+          "of_which_repeated_beyond_the_source": 0
+        }
+      },
+      {
+        "report_created": "2026-12-31",
+        "result_document_characters": 55413,
+        "report_read_characters_before_and_after": [
+          708,
+          55414
+        ],
+        "report_read_share_of_document_before_and_after": [
+          0.0128,
+          1
+        ],
+        "report_read_is_the_documents_text": true,
+        "export_md_characters_before_and_after": [
+          894,
+          55600
+        ],
+        "export_md_holds_the_documents_text": true,
+        "export_txt_characters_before_and_after": [
+          1075,
+          55781
+        ],
+        "export_json_characters_before_and_after": [
+          6362,
+          62420
+        ],
+        "document_read_by_the_branch_package": {
+          "calls": 2,
+          "passages_of_200_characters_examined": 1103,
+          "of_which_repeated_beyond_the_source": 0
+        }
+      }
+    ],
+    "criterion": "a mission report read or exported on production is at least 90% of its result document's length: met. Each of the three reads is the document's text plus the final line break ingestion drops, and each export holds it whole.",
+    "the_lint": {
+      "how": "one draft mission in the Sprint 69 acceptance project, created and submitted through the MCP client (the 2.1.2 install this machine's hub runs). Its focus is the sentence that was reported; one success criterion says \"each\" with no entities named, so the submit is refused whatever the exclusion rule does and no research starts.",
+      "answer": "422 with one error, distributive-phrasing-needs-entities, and one warning, without-may-mean-exclusion on focus. The exclusion rule is not among the errors. Before the change the same draft would have carried both errors.",
+      "the_mission_stayed_a_draft": true,
+      "left_on_production": "the draft S69-INBOX-LINT-CHECK in the acceptance project; the package cannot delete"
+    },
+    "package_side": "not deployed and not merged: the branch build was used here only to read, and is held until 2.2.2 is on the registry"
+  },
   "promotion_on_production": "not exercised, by decision 692: no mission there can be promoted (every one of the 609 has a result document row, which is what the route's check looks for), making one would leave rows the package cannot delete, and promotion takes its text from the same function as read and export, which are checked on production",
-  "also_in_this_pull_request": "the production results of the package patch (pull request 446) in that mission's receipt",
+  "also_in_this_pull_request": "the production results of the package patch (pull request 446) in that mission's receipt. This receipt's production section and the package side's final figures were added with pull request 448.",
   "found_and_not_changed": [
     "the index drops the end of a document's text (875 characters of a 33,976-character text on the local stack; the last 200 characters are missing from the passages of two of the three December documents read). S69-INDEX.",
     "a markdown export begins with the report's title as a heading and then the text, which for a mission report has its own first heading",
@@ -188,6 +294,7 @@
     692,
     694,
     695,
-    696
+    696,
+    697
   ]
 }
