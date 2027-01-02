@@ -228,22 +228,28 @@ class TestServiceCarveOutBoundary:
         # The published MCP surface is the npm TS client; guard that it can never
         # silently become an unauthenticated caller. Assert STRUCTURALLY (not mere
         # whole-file substring presence, which stays green even if a request path
-        # drops its auth): the credential is injected in the constructor, the shared
-        # request() helper forwards it, the one bypass path (uploadDocument) re-copies
-        # it, and NO new unguarded fetch() site has appeared. (Runtime credential
-        # presence is additionally covered by the package's own vitest suite.)
+        # drops its auth): the credential is kept in the constructor, one helper
+        # builds every request's headers and puts the credential in them, both
+        # fetch() sites take their headers from that helper, and NO new unguarded
+        # fetch() site has appeared. (Runtime credential presence is additionally
+        # covered by the package's own vitest suite.)
         client_ts = self._REPO_DIR / "packages" / "tracelab-mcp" / "src" / "api-client.ts"
         if not client_ts.exists():
             pytest.skip("npm MCP client source not present in this checkout")
         src = client_ts.read_text()
-        # 1. constructor injects the credential header (Bearer JWT or X-API-Key)
-        assert "Bearer ${config.token}" in src, "lost the Bearer-JWT credential path"
-        assert "this.headers['X-API-Key'] = config.apiKey" in src, "lost the API-key path"
-        # 2. the shared request() helper forwards the credentialed headers
-        assert "headers: this.headers" in src, "request() no longer forwards auth headers"
-        # 3. the one fetch() that bypasses request() (uploadDocument) re-copies auth
-        assert "headers['Authorization'] = this.headers['Authorization']" in src, (
-            "uploadDocument's bypass fetch dropped its Authorization header"
+        # 1. constructor keeps the credential header (Bearer JWT or X-API-Key)
+        assert "this.credential['Authorization'] = `Bearer ${config.token}`" in src, (
+            "lost the Bearer-JWT credential path"
+        )
+        assert "this.credential['X-API-Key'] = config.apiKey" in src, "lost the API-key path"
+        # 2. the one helper that builds a request's headers puts the credential in them
+        builder = src.split("private headersFor(", 1)[1].split("\n  }\n", 1)[0]
+        assert "Object.assign(headers, this.credential);" in builder, (
+            "headersFor() no longer adds the credential"
+        )
+        # 3. both fetch() sites, request() and uploadDocument, take their headers from it
+        assert src.count("headers: this.headersFor(") == 2, (
+            "a request path no longer takes its headers from headersFor()"
         )
         # 4. no NEW unguarded request path: exactly the two known fetch() sites
         #    (request() + uploadDocument). A third fetch must be confirmed to

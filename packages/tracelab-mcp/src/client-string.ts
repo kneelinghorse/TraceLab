@@ -1,17 +1,48 @@
 /**
- * The client string every request carries: `tracelab-mcp/<version> (<platform>)`.
+ * The client string every request carries: `tracelab-mcp/<version> (<platform>)`, and
+ * from 3.0.0 the host agent after it: `tracelab-mcp/3.0.0 (darwin) claude-code/2.1.0`.
  *
  * It is the only thing in a request that says which package version a session runs,
- * so it is sent on every request, uploads included. It names the package, its version
- * and the platform, and nothing about the machine: the device sign-in helper builds
- * its own string with a host name in it, for the key's label, and is deliberately not
- * reused here.
+ * so it is sent on every request, uploads included. It names the package, its version,
+ * the platform and the agent that is calling, and nothing about the machine: the device
+ * sign-in helper builds its own string with a host name in it, for the key's label, and
+ * is deliberately not reused here.
  */
 import os from 'node:os';
 import { readFileSync } from 'node:fs';
 
-export function buildClientString(version: string, platform: string = os.platform()): string {
-  return `tracelab-mcp/${version} (${platform})`;
+const HOST_NAME_LENGTH = 40;
+const HOST_VERSION_LENGTH = 24;
+
+/** `raw` with each run of characters matching `unsafe` turned into one dash, cut to `length`. */
+function safePart(raw: unknown, unsafe: RegExp, length: number): string {
+  if (typeof raw !== 'string') return '';
+  return raw.replace(unsafe, '-').replace(/^-+/, '').slice(0, length).replace(/-+$/, '');
+}
+
+/**
+ * The host agent as `name/version`, from what the MCP handshake said about it, or null.
+ *
+ * The host writes these two values, so nothing of them is trusted: only letters, digits,
+ * dot, dash and underscore are kept (and `+` in the version), anything else becomes one
+ * dash, and both are cut short. A name with no letter or digit left is not sent at all.
+ */
+export function hostAgentToken(host: unknown): string | null {
+  if (typeof host !== 'object' || host === null) return null;
+  const { name, version } = host as { name?: unknown; version?: unknown };
+  const safeName = safePart(name, /[^A-Za-z0-9._-]+/g, HOST_NAME_LENGTH);
+  if (!/[A-Za-z0-9]/.test(safeName)) return null;
+  const safeVersion = safePart(version, /[^A-Za-z0-9._+-]+/g, HOST_VERSION_LENGTH);
+  return safeVersion ? `${safeName}/${safeVersion}` : safeName;
+}
+
+export function buildClientString(
+  version: string,
+  platform: string = os.platform(),
+  host?: unknown
+): string {
+  const agent = hostAgentToken(host);
+  return `tracelab-mcp/${version} (${platform})${agent ? ` ${agent}` : ''}`;
 }
 
 const PACKAGE_NAME = '@aquex/tracelab-mcp';
@@ -59,3 +90,19 @@ export function versionFromManifestFile(file: URL | string): string {
 export const PACKAGE_VERSION = versionFromManifestFile(new URL('../package.json', import.meta.url));
 
 export const CLIENT_STRING = buildClientString(PACKAGE_VERSION);
+
+// One process serves one MCP connection, so there is one host agent to remember.
+let hostAgent: string | null = null;
+
+/**
+ * Remembers which agent this server is talking to, as the MCP handshake named it.
+ * The API client is built before the handshake, so requests ask for the string each time.
+ */
+export function noteHostAgent(host: unknown): void {
+  hostAgent = hostAgentToken(host);
+}
+
+/** The client string to send now: the package's own, then the host agent once it is known. */
+export function currentClientString(): string {
+  return hostAgent ? `${CLIENT_STRING} ${hostAgent}` : CLIENT_STRING;
+}

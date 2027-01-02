@@ -24,6 +24,18 @@
   reach the end.
 - The hint given for a tool name from before 2.0 no longer says the new tool
   takes the same arguments.
+- Every API request now also names the agent that is calling. Once the agent
+  has connected, the `User-Agent` is
+  `tracelab-mcp/<version> (<platform>) <agent>/<agent version>`, from the name
+  and version the agent gave in the MCP handshake. Only letters, digits, dots,
+  dashes and underscores are kept (and `+` in the version), anything else
+  becomes a dash, the name is cut to 40 characters and the version to 24, and
+  a name with no letter or digit left is not sent.
+- Every request made for a tool call carries `X-TraceLab-Tool-Call`, a random
+  id that is the same on all of that call's requests and new for the next
+  call, so the API can count a tool call once however many requests it takes.
+  It is not sent outside a tool call, and it says nothing about the machine,
+  the agent or the arguments.
 
 ## 2.2.2
 

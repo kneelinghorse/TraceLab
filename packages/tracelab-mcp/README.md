@@ -249,11 +249,21 @@ and a local dev server forces a fresh login per environment — credentials
 never leak across deployments.
 
 Every API request names the package, its version and the operating system in
-its `User-Agent`, for example `tracelab-mcp/2.2.2 (darwin)`, so whoever runs
-the API can tell which package version a request came from. It says nothing
-about the machine. Device sign-in is the one exception: its requests also send
-the machine's name, which the approval page shows so you can tell which install
-you are approving.
+its `User-Agent`, and after them the agent that is calling, for example
+`tracelab-mcp/3.0.0 (darwin) claude-code/2.1.0`. Whoever runs the API can then
+tell which package version and which agent a request came from. The agent's
+name and version are the ones it gave when it connected. Only their letters,
+digits, dots, dashes and underscores are sent, at most 40 characters of the
+name and 24 of the version.
+
+Every request made for a tool call also carries that call's id in
+`X-TraceLab-Tool-Call`. The id is random, the same on every request the call
+makes and new for the next call, so a call that takes several requests is
+counted once.
+
+Neither header says anything about the machine. Device sign-in is the one
+exception: its requests also send the machine's name, which the approval page
+shows so you can tell which install you are approving.
 
 ---
 
