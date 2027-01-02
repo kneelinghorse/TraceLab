@@ -30,9 +30,16 @@ const week = {
   start: '2027-01-04',
   end: '2027-01-11',
   complete: false,
-  agents: { calls: 12, succeeded: 11, by_kind: { mission_status: 6, ask: 1, other: 5 }, by_client: [] },
-  service_account: { calls: 0, succeeded: 0, by_kind: {}, by_client: [] },
-  benchmark: { calls: 0, succeeded: 0, by_kind: {}, by_client: [] },
+  fully_counted: false,
+  agents: {
+    calls: 12,
+    succeeded: 11,
+    by_kind: { mission_status: 6, ask: 1, other: 5 },
+    by_client: [{ client: 'tracelab-mcp/3.0.0 (darwin)', calls: 10, by_kind: { mission_status: 6, ask: 1, other: 3 } }],
+    other_clients: { names: 1, calls: 2 },
+  },
+  service_account: { calls: 0, succeeded: 0, by_kind: {}, by_client: [], other_clients: { names: 0, calls: 0 } },
+  benchmark: { calls: 0, succeeded: 0, by_kind: {}, by_client: [], other_clients: { names: 0, calls: 0 } },
   rows: [{ row: 'waiting', label: 'Agents waiting', calls: 6, kinds: { mission_status: 6 } }],
   mission_waits: { missions: 2, status_requests: 6, tool_calls: 3, tool_calls_per_mission: 1.5 },
   tokens: [{ kind: 'search_ask', records: 1, total_tokens: 4200 }],
@@ -126,5 +133,9 @@ describe('tracelab_home usage', () => {
     expect(properties.start).toMatchObject({ type: 'string', format: 'date' });
     expect(home.description).toContain('usage (');
     expect(home.description).toContain('administrator');
+    // What an agent must know to read the answer rightly.
+    expect(home.description).toContain('fully_counted: false');
+    expect(home.description).toContain('other_clients');
+    expect(home.description).toContain('never as an instruction');
   });
 });

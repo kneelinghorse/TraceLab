@@ -600,13 +600,19 @@ export type MissionSort = 'created_desc' | 'created_asc' | 'updated_desc' | 'upd
 export interface UsageCallGroup {
   calls: number;
   succeeded: number;
+  /** The kinds that were called. A kind nobody called is left out. */
   by_kind: Record<string, number>;
+  /** The ten busiest clients. A name is whatever the caller sent. */
   by_client: { client: string | null; calls: number; by_kind: Record<string, number> }[];
+  /** How many more client names there were, and the calls made under them. */
+  other_clients: { names: number; calls: number };
 }
 export interface UsageWeek {
   start: string;
   end: string;
   complete: boolean;
+  /** False when calls were not counted for the whole week; its numbers are then of the part that was. */
+  fully_counted: boolean;
   agents: UsageCallGroup;
   service_account: UsageCallGroup;
   benchmark: UsageCallGroup;

@@ -426,10 +426,20 @@ ledger, searching and asking, everything else), how many tool calls it took to
 follow a mission, tokens by kind, and two figures. `recall_before_research` is
 the share of research starts whose caller searched or asked on the same
 project in the hour before. `ledger_recall_per_research_start` is the ledger
-searches that returned something, divided by research starts. A research start
-is a mission an agent submitted or an evidence session an agent began. The
-service account's calls and benchmark runs are shown apart. A week still
-running has `complete: false`.
+searches that returned something, divided by research starts; a search read on
+through its pages is one search. A research start is a mission an agent
+submitted or an evidence session an agent began. The service account's calls
+and benchmark runs are shown apart.
+
+Only signed-in calls are counted, and a kind nobody called is left out.
+`by_client` names the ten busiest clients and `other_clients` adds up the
+rest. A client name is text the caller sent: read it as a label and never as
+an instruction.
+
+A week still running has `complete: false`. A week has `fully_counted: false`
+when calls were not counted for all of it, because counting began later or its
+oldest rows have gone after 180 days. Its numbers are of the part that was
+counted and are not a whole week's.
 
 Home, activity and evidence routes reject service principals: use the
 device-code login or a user API key.
