@@ -574,6 +574,14 @@ class TestResearchStarts:
 
         assert _this_week(db_session)["research_starts"] == {"mission_submits": 0, "evidence_sessions": 2, "total": 2}
 
+    def test_entries_written_at_the_same_moment_begin_one_session(self, db_session, project):
+        """One capture can write several entries with the same time, to the microsecond."""
+        agent = Agent()
+        for _ in range(3):
+            _entry(db_session, project, "pricing", MIDWEEK, agent)
+
+        assert _this_week(db_session)["research_starts"] == {"mission_submits": 0, "evidence_sessions": 1, "total": 1}
+
     def test_a_session_begun_in_an_earlier_week_is_not_new(self, db_session, project):
         _entry(db_session, project, "pricing", WEEK - timedelta(days=2))
         _entry(db_session, project, "pricing", MIDWEEK)
