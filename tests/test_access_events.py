@@ -1,7 +1,8 @@
 """Calls made by agents are counted, one small row each.
 
-A call gets a row when it was made with a valid API key, or when it named itself as the
-MCP package. The web app's own page loads get none. The row says what kind of call it was,
+A call gets a row when someone is signed in and it was made with an API key, or named
+itself as the MCP package. The web app's own page loads get none, and neither does a call
+with nobody signed in, whatever it calls itself. The row says what kind of call it was,
 who made it, whether it succeeded and how many results it returned. It never holds what
 was searched for, only how long the text was, unless storing is switched on.
 
@@ -11,7 +12,10 @@ an error and the answer goes out unchanged.
 
 from __future__ import annotations
 
+import asyncio
 import importlib
+import threading
+import time
 from datetime import datetime, timedelta
 from uuid import UUID, uuid4
 
@@ -47,9 +51,11 @@ from app.core.security import (
 from app.main import app
 from app.models.access_event import AccessEvent
 from app.models.api_key import APIKey
+from app.models.document import Document
 from app.models.evidence_ledger import LedgerEntry
 from app.models.mission import Mission
 from app.models.project import Project
+from app.models.report import Report
 from app.models.space_member import SpaceMember
 from app.models.user import User
 from app.models.workspace import Workspace
@@ -87,11 +93,6 @@ class _Recorder:
 def client():
     with TestClient(app) as test_client:
         yield test_client
-
-
-@pytest.fixture(autouse=True)
-def _a_fresh_budget_for_calls_with_nobody_signed_in(monkeypatch):
-    monkeypatch.setattr(access_events, "_anonymous", access_events._AnonymousBudget())
 
 
 def _user(db, email: str, role: str = ROLE_MEMBER) -> User:
@@ -152,7 +153,16 @@ def _mission(db, project: Project, owner: User, status: str = "draft") -> Missio
     return row
 
 
+def _settle(timeout: float = 5.0) -> None:
+    """Wait for the rows of failed calls, which are written after their error has gone out."""
+    deadline = time.monotonic() + timeout
+    while access_events._later and time.monotonic() < deadline:
+        time.sleep(0.005)
+    assert not access_events._later, "a row was still being written"
+
+
 def _rows(db) -> list[AccessEvent]:
+    _settle()
     db.expire_all()
     return db.query(AccessEvent).order_by(AccessEvent.occurred_at, AccessEvent.id).all()
 
@@ -161,6 +171,18 @@ def _only(db) -> AccessEvent:
     rows = _rows(db)
     assert len(rows) == 1, [(row.kind, row.handler, row.status_code) for row in rows]
     return rows[0]
+
+
+def _chunk(project: Project) -> dict:
+    """A chunk as the search services return one."""
+    return {
+        "chunk_id": uuid4().hex,
+        "content": "Copper rose in March.",
+        "document_id": str(uuid4()),
+        "project_id": str(project.id),
+        "chunk_index": 0,
+        "score": 0.9,
+    }
 
 
 def _capture(client, headers, project: Project, session_key: str, claims: list[str]):
@@ -225,29 +247,51 @@ class TestWhichCallsAreCounted:
         row = _only(db_session)
         assert (row.signed_in_by, row.key_id, row.user_id, row.client) == (SIGNED_IN, None, user.id, PACKAGE)
 
-    def test_a_refused_call_from_the_package_is_counted_with_nobody_on_it(self, client, db_session):
-        response = client.get(f"{API}/projects", headers={"X-API-Key": "tl_not-a-key", "User-Agent": PACKAGE})
-        assert response.status_code == 401
-
-        row = _only(db_session)
-        assert (row.signed_in_by, row.key_id, row.user_id, row.role) == (None, None, None, None)
-        assert (row.status_code, row.client) == (401, PACKAGE)
-
-    def test_a_refused_call_from_anything_else_is_not_counted(self, client, db_session):
-        for name in (OLDER_PACKAGE, BROWSER, "curl/8.7.1", "my-tracelab-mcp/1.0"):
-            response = client.get(f"{API}/projects", headers={"X-API-Key": "tl_not-a-key", "User-Agent": name})
-            assert response.status_code == 401
-        assert client.get(f"{API}/projects").status_code == 401
+    def test_a_call_with_nobody_signed_in_is_not_counted_whatever_it_calls_itself(self, client, db_session):
+        """Anyone can send the package's name, so the name alone counts for nothing."""
+        for name in (PACKAGE, "tracelab-mcp/9 anything at all", OLDER_PACKAGE, BROWSER, "curl/8.7.1"):
+            wrong_key = {"X-API-Key": "tl_not-a-key", "User-Agent": name}
+            assert client.get(f"{API}/projects", headers=wrong_key).status_code == 401
+            assert client.get(f"{API}/projects", headers={"User-Agent": name}).status_code == 401
+            assert client.get(f"{API}/health", headers={"User-Agent": name}).status_code == 200
+            assert client.get(f"{API}/no-such-place", headers={"User-Agent": name}).status_code == 404
 
         assert _rows(db_session) == []
 
-    def test_a_call_that_needs_no_sign_in_is_counted_only_from_the_package(self, client, db_session):
-        assert client.get(f"{API}/health", headers={"User-Agent": BROWSER}).status_code == 200
+    def test_nobody_can_fill_the_table_without_signing_in(self, client, db_session):
+        for index in range(60):
+            client.get(f"{API}/missions/{uuid4()}/status", headers={"User-Agent": f"tracelab-mcp/{index}"})
+
         assert _rows(db_session) == []
 
-        assert client.get(f"{API}/health", headers={"User-Agent": PACKAGE}).status_code == 200
-        row = _only(db_session)
-        assert (row.kind, row.signed_in_by, row.status_code) == (OTHER, None, 200)
+    def test_a_call_refused_before_anyone_is_signed_in_is_not_counted_even_with_a_valid_key(self, client, db_session):
+        """An unknown path, a wrong method and a body that is not JSON are refused before the sign-in step."""
+        user = _user(db_session, "agent@example.com")
+        headers, _ = _key(db_session, user)
+
+        assert client.get(f"{API}/no-such-place", headers=headers).status_code == 404
+        assert client.delete(f"{API}/evidence/search", headers=headers).status_code == 405
+        not_json = client.post(
+            f"{API}/evidence/capture", headers={**headers, "Content-Type": "application/json"}, content="{bad",
+        )
+        assert not_json.status_code == 422
+
+        assert _rows(db_session) == []
+
+    def test_a_call_refused_once_someone_is_signed_in_is_counted_with_its_caller(self, client, db_session):
+        user = _user(db_session, "agent@example.com")
+        headers, key = _key(db_session, user)
+
+        # A body that is JSON but no capture, a project that does not exist, a route for administrators.
+        assert client.post(f"{API}/evidence/capture", headers=headers, json={}).status_code == 422
+        assert client.get(f"{API}/projects/{uuid4()}", headers=headers).status_code == 404
+        assert client.get(f"{API}/admin/stats/usage-review", headers=headers).status_code == 403
+
+        assert [(row.status_code, row.key_id, row.signed_in_by) for row in _rows(db_session)] == [
+            (422, key.id, KEY),
+            (404, key.id, KEY),
+            (403, key.id, KEY),
+        ]
 
     def test_the_service_account_is_counted_with_its_role(self, client, db_session):
         worker = _user(db_session, "worker@example.com", role=ROLE_SERVICE)
@@ -263,12 +307,6 @@ class TestWhichCallsAreCounted:
             (ROLE_SERVICE, key.id, 403),
         ]
 
-    def test_a_call_to_a_path_that_does_not_exist_is_counted_from_the_package(self, client, db_session):
-        assert client.get(f"{API}/no-such-place", headers={"User-Agent": PACKAGE}).status_code == 404
-
-        row = _only(db_session)
-        assert (row.kind, row.handler, row.status_code) == (OTHER, None, 404)
-
     @pytest.mark.parametrize(
         ("key_id", "client_name", "counted"),
         [
@@ -283,68 +321,12 @@ class TestWhichCallsAreCounted:
             (None, "x tracelab-mcp/2.2.2", False),
         ],
     )
-    def test_the_rule_is_a_valid_key_or_the_packages_name(self, key_id, client_name, counted):
+    def test_the_rule_is_someone_signed_in_with_a_key_or_under_the_packages_name(self, key_id, client_name, counted):
         caller = AuthenticatedUser(
             user_id=uuid4(), email="someone@example.com", display_name="someone", role=ROLE_MEMBER, api_key_id=key_id,
         )
         assert is_counted(caller, client_name) is counted
-        if key_id is None:
-            assert is_counted(None, client_name) is counted
-
-
-class TestCallsWithNobodySignedInAreBounded:
-    """Anyone can send the package's name, so such calls must not be a way to fill the table."""
-
-    REFUSED = {"X-API-Key": "tl_not-a-key", "User-Agent": PACKAGE}
-
-    @pytest.fixture
-    def budget_of_three(self, monkeypatch):
-        recorder = _Recorder()
-        monkeypatch.setattr(access_events, "ANONYMOUS_PER_MINUTE", 3)
-        monkeypatch.setattr(access_events, "_anonymous", access_events._AnonymousBudget())
-        monkeypatch.setattr(access_events, "logger", recorder)
-        return recorder
-
-    def test_only_so_many_are_counted_in_a_minute_and_the_log_says_so_once(self, client, db_session, budget_of_three):
-        for _ in range(7):
-            assert client.get(f"{API}/projects", headers=self.REFUSED).status_code == 401
-
-        assert len(_rows(db_session)) == 3
-        assert len(budget_of_three.warnings) == 1
-        assert "3 a minute" in budget_of_three.warnings[0]
-        assert budget_of_three.errors == []
-
-    def test_a_signed_in_call_is_counted_whatever_the_others_used_up(self, client, db_session, budget_of_three):
-        user = _user(db_session, "agent@example.com")
-        key_headers, _ = _key(db_session, user)
-        for _ in range(5):
-            client.get(f"{API}/projects", headers=self.REFUSED)
-
-        for _ in range(4):
-            assert client.get(f"{API}/projects", headers=key_headers).status_code == 200
-            assert client.get(f"{API}/projects", headers=_token(user, PACKAGE)).status_code == 200
-
-        rows = _rows(db_session)
-        assert [row.signed_in_by for row in rows].count(None) == 3
-        assert [row.signed_in_by for row in rows].count(KEY) == 4
-        assert [row.signed_in_by for row in rows].count(SIGNED_IN) == 4
-
-    def test_the_next_minute_starts_afresh(self, client, db_session, budget_of_three, monkeypatch):
-        clock = {"now": 1_000_000.0}
-        monkeypatch.setattr(access_events, "_anonymous", access_events._AnonymousBudget(clock=lambda: clock["now"]))
-        for _ in range(5):
-            client.get(f"{API}/projects", headers=self.REFUSED)
-        assert len(_rows(db_session)) == 3
-
-        clock["now"] += 61
-        for _ in range(5):
-            client.get(f"{API}/projects", headers=self.REFUSED)
-
-        assert len(_rows(db_session)) == 6
-        assert len(budget_of_three.warnings) == 2
-
-    def test_the_budget_is_thirty_a_minute(self):
-        assert access_events.ANONYMOUS_PER_MINUTE == 30
+        assert is_counted(None, client_name) is False
 
 
 # --------------------------------------------------------------------------- kinds
@@ -649,6 +631,27 @@ class TestWhatARowHolds:
         assert (len(listed.json()["entries"]), len(listed.json()["notes"])) == (3, 1)
         assert _only(db_session).result_count == 4
 
+    def test_a_ledger_search_and_list_keep_which_page_was_asked_for(self, client, db_session):
+        """One search read in three pages is one search: the review counts first pages."""
+        user = _user(db_session, "agent@example.com")
+        headers, _ = _key(db_session, user)
+        project = _project(db_session, user)
+        _capture(client, headers, project, "session-one", [f"Copper fact {index}" for index in range(5)])
+        asked = {"project_id": str(project.id), "page_size": 2}
+
+        client.get(f"{API}/evidence/search", headers=headers, params={**asked, "q": "copper"})
+        client.get(f"{API}/evidence/search", headers=headers, params={**asked, "q": "copper", "page": 3})
+        client.get(f"{API}/evidence", headers=headers, params={**asked, "page": 2})
+        client.get(f"{API}/auth/me", headers=headers)
+
+        rows = _rows(db_session)[1:]
+        assert [(row.kind, row.page, row.result_count) for row in rows] == [
+            ("ledger_search", 1, 2),
+            ("ledger_search", 3, 1),
+            ("ledger_list", 2, 2),
+            (OTHER, None, None),
+        ]
+
     def test_the_text_searched_for_is_not_stored_only_its_length(self, client, db_session):
         assert settings.access_events_store_query is False
         user = _user(db_session, "agent@example.com")
@@ -666,13 +669,20 @@ class TestWhatARowHolds:
     def test_the_length_leaves_out_the_space_around_what_was_asked(self, client, db_session, monkeypatch):
         """The ask route takes the question as it was sent, so the trimming here is the row's own."""
         from app.api.v1 import search as search_routes
-        from app.services.corpus_qa import CorpusAnswer
+        from app.services.corpus_qa import AnswerCitation, CorpusAnswer
 
         monkeypatch.setattr(settings, "access_events_store_query", True)
+        cited = [
+            AnswerCitation(
+                chunk_id=f"chunk-{index}", document_id=str(uuid4()), document_name="prices.md", chunk_index=index,
+                snippet="Copper rose.", href=f"/documents/x?chunk={index}",
+            )
+            for index in range(2)
+        ]
         monkeypatch.setattr(
             search_routes,
             "answer_question",
-            lambda *args, **kwargs: CorpusAnswer(passages=[], citations=[], no_evidence=True),
+            lambda *args, **kwargs: CorpusAnswer(passages=[], citations=cited, no_evidence=False),
         )
         user = _user(db_session, "agent@example.com")
         headers, _ = _key(db_session, user)
@@ -687,7 +697,7 @@ class TestWhatARowHolds:
         assert answered.status_code == 200
         row = _only(db_session)
         assert (row.kind, row.query_length, row.query_text) == ("ask", len("What moved copper?"), "What moved copper?")
-        assert (row.project_id, row.result_count) == (project.id, 0)
+        assert (row.project_id, row.result_count) == (project.id, 2)
 
     def test_the_text_is_stored_when_storing_is_switched_on(self, client, db_session, monkeypatch):
         monkeypatch.setattr(settings, "access_events_store_query", True)
@@ -741,6 +751,12 @@ class TestWhatARowHolds:
         row = _only(db_session)
         assert (row.result_count, row.query_length, row.project_id, row.mission_id) == (None, None, None, None)
 
+    def test_the_table_takes_no_row_without_its_caller(self):
+        """A call with nobody signed in is not counted, and the table would refuse one."""
+        required = {column.name for column in AccessEvent.__table__.columns if not column.nullable}
+
+        assert required == {"id", "occurred_at", "kind", "method", "status_code", "signed_in_by", "user_id", "role"}
+
     def test_a_row_holds_nothing_but_these_columns(self):
         assert [column.name for column in AccessEvent.__table__.columns] == [
             "id",
@@ -759,6 +775,7 @@ class TestWhatARowHolds:
             "project_id",
             "mission_id",
             "result_count",
+            "page",
             "purpose",
             "query_length",
             "query_text",
@@ -882,10 +899,140 @@ class TestCountingNeverFailsTheCaller:
         monkeypatch.setattr("app.api.v1.projects.accessible_filter", broken, raising=True)
         with TestClient(app, raise_server_exceptions=False) as quiet_client:
             response = quiet_client.get(f"{API}/projects", headers=headers)
+            row = _only(db_session)
 
         assert response.status_code == 500
-        row = _only(db_session)
         assert (row.status_code, row.kind, row.signed_in_by) == (500, OTHER, KEY)
+
+    def test_a_call_that_breaks_the_server_gets_its_error_without_waiting_for_the_row(self, db_session, monkeypatch):
+        """The error's answer goes out only after the failure has passed through the counting."""
+        user = _user(db_session, "agent@example.com")
+        headers, _ = _key(db_session, user)
+        real_write, may_write = access_events._write, threading.Event()
+
+        def slow_write(values):
+            may_write.wait(timeout=20)
+            real_write(values)
+
+        def broken(*args, **kwargs):
+            raise RuntimeError("the route itself failed")
+
+        monkeypatch.setattr(access_events, "_write", slow_write)
+        monkeypatch.setattr("app.api.v1.projects.accessible_filter", broken, raising=True)
+        with TestClient(app, raise_server_exceptions=False) as quiet_client:
+            began = time.monotonic()
+            response = quiet_client.get(f"{API}/projects", headers=headers)
+            waited = time.monotonic() - began
+            held_back = not may_write.is_set()
+            may_write.set()
+            row = _only(db_session)
+
+        assert response.status_code == 500
+        assert held_back and waited < 10, f"the error waited {waited:.1f}s for the row"
+        assert row.status_code == 500
+
+    def test_the_time_taken_ends_with_the_answer_not_with_work_done_after_it(self, db_session):
+        """A route may go on working after it has answered. That is not the caller's wait."""
+        caller = AuthenticatedUser(
+            user_id=uuid4(), email="agent@example.com", display_name="agent", role=ROLE_MEMBER, api_key_id=uuid4(),
+        )
+
+        async def answers_then_works(scope, receive, send):
+            access_events.note_caller(caller)
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+            await send({"type": "http.response.body", "body": b"done"})
+            await asyncio.sleep(0.5)
+
+        answered = TestClient(access_events.AccessEventsMiddleware(answers_then_works)).get("/anything")
+
+        assert answered.status_code == 200
+        row = _only(db_session)
+        assert (row.status_code, row.key_id) == (200, caller.api_key_id)
+        assert row.duration_ms < 400
+
+    def test_rows_are_written_on_threads_kept_for_the_purpose(self, client, db_session, monkeypatch):
+        """A slow database must not use up the threads the rest of the app runs on."""
+        user = _user(db_session, "agent@example.com")
+        headers, _ = _key(db_session, user)
+        real_write, written_on = access_events._write, []
+
+        def seen(values):
+            written_on.append(threading.current_thread().name)
+            real_write(values)
+
+        monkeypatch.setattr(access_events, "_write", seen)
+
+        assert client.get(f"{API}/projects", headers=headers).status_code == 200
+
+        assert len(written_on) == 1
+        assert written_on[0].startswith("access-events")
+
+    def test_when_too_many_rows_are_waiting_the_next_is_left_out_and_the_log_says_so_once(
+        self, client, db_session, monkeypatch,
+    ):
+        user = _user(db_session, "agent@example.com")
+        headers, _ = _key(db_session, user)
+        recorder = _Recorder()
+        real_write, may_write, writing = access_events._write, threading.Event(), threading.Event()
+
+        def slow_write(values):
+            writing.set()
+            may_write.wait(timeout=20)
+            real_write(values)
+
+        monkeypatch.setattr(access_events, "logger", recorder)
+        monkeypatch.setattr(access_events, "_room", threading.BoundedSemaphore(1))
+        monkeypatch.setattr(access_events, "_behind", access_events._OncePerMinute())
+        monkeypatch.setattr(access_events, "_write", slow_write)
+        first = threading.Thread(target=lambda: client.get(f"{API}/projects", headers=headers))
+        first.start()
+        try:
+            assert writing.wait(timeout=20)
+            # The one place is taken: these two are answered, and not counted.
+            assert client.get(f"{API}/projects", headers=headers).status_code == 200
+            assert client.get(f"{API}/projects", headers=headers).status_code == 200
+        finally:
+            may_write.set()
+            first.join(timeout=20)
+
+        assert len(_rows(db_session)) == 1
+        assert len(recorder.errors) == 1, "said once, not for every row left out"
+        assert "waiting to be written" in recorder.errors[0]
+
+    def test_the_writers_and_the_room_for_waiting_rows_are_small_and_fixed(self):
+        assert (access_events.WRITERS, access_events.MAX_WAITING) == (2, 200)
+        assert access_events._writers._max_workers == 2
+
+    def test_a_place_among_the_waiting_is_given_back_when_its_row_is_written_or_fails(self, client, db_session, monkeypatch):
+        user = _user(db_session, "agent@example.com")
+        headers, _ = _key(db_session, user)
+        monkeypatch.setattr(access_events, "logger", _Recorder())
+        monkeypatch.setattr(access_events, "_room", threading.BoundedSemaphore(1))
+        real_write, fail = access_events._write, [True]
+
+        def fails_once(values):
+            if fail.pop() if fail else False:
+                raise RuntimeError("the database is away")
+            real_write(values)
+
+        monkeypatch.setattr(access_events, "_write", fails_once)
+
+        # One place only: each call's row must have given it back before the next needs it.
+        for _ in range(3):
+            assert client.get(f"{API}/projects", headers=headers).status_code == 200
+
+        assert len(_rows(db_session)) == 2
+
+    def test_the_log_is_told_of_a_standing_fault_once_a_minute(self):
+        clock = [1000.0]
+        once = access_events._OncePerMinute(clock=lambda: clock[0])
+
+        said = []
+        for seconds in (0, 1, 59.9, 60, 61, 120):
+            clock[0] = 1000.0 + seconds
+            said.append(once())
+
+        assert said == [True, False, False, True, False, True]
 
     def test_notes_made_outside_any_request_are_ignored(self):
         access_events.note(project_id=uuid4(), mission_id=uuid4(), results=3, query="anything")
@@ -908,9 +1055,18 @@ class TestCountingNeverFailsTheCaller:
 
 
 def _old_row(db, age: timedelta, **extra) -> AccessEvent:
-    row = AccessEvent(
-        occurred_at=datetime.utcnow() - age, kind=OTHER, method="GET", status_code=200, **extra,
-    )
+    values = {
+        "occurred_at": datetime.utcnow() - age,
+        "kind": OTHER,
+        "method": "GET",
+        "status_code": 200,
+        "signed_in_by": KEY,
+        "key_id": uuid4(),
+        "user_id": uuid4(),
+        "role": ROLE_MEMBER,
+    }
+    values.update(extra)
+    row = AccessEvent(**values)
     db.add(row)
     db.commit()
     return row
@@ -941,12 +1097,8 @@ class TestRowsAreKept180Days:
 
     def test_a_row_exactly_as_old_as_the_period_is_kept(self, db_session):
         now = datetime(2027, 6, 1, 12, 0, 0)
-        on_the_line = AccessEvent(occurred_at=now - timedelta(days=180), kind=OTHER, method="GET", status_code=200)
-        just_past_it = AccessEvent(
-            occurred_at=now - timedelta(days=180, seconds=1), kind=OTHER, method="GET", status_code=200,
-        )
-        db_session.add_all([on_the_line, just_past_it])
-        db_session.commit()
+        on_the_line = _old_row(db_session, timedelta(0), occurred_at=now - timedelta(days=180))
+        _old_row(db_session, timedelta(0), occurred_at=now - timedelta(days=180, seconds=1))
         kept = on_the_line.id
 
         assert prune(db_session, now=now) == 1
@@ -960,8 +1112,9 @@ class TestRowsAreKept180Days:
 
         counts = reconciler_scheduler.run_reconciliation_once()
 
-        assert counts["access_events_pruned"] == 1
         assert len(_rows(db_session)) == 1
+        # The pass's counts are on the public health route. How many rows went is not put there.
+        assert set(counts) == {"scanned", "eligible", "repaired", "failed", "skipped_soft_deleted", "usage_recorded"}
 
     def test_a_failed_removal_does_not_stop_the_rest_of_the_pass(self, db_session, monkeypatch):
         from app.services import reconciler_scheduler
@@ -975,9 +1128,24 @@ class TestRowsAreKept180Days:
 
         counts = reconciler_scheduler.run_reconciliation_once()
 
-        assert counts["access_events_pruned"] == 0
         assert counts["failed"] == 0
         assert len(recorder.errors) == 1
+
+    def test_rows_are_removed_even_when_the_rest_of_the_pass_fails(self, db_session, monkeypatch):
+        import app.services.result_materialization as materialization
+        from app.services import reconciler_scheduler
+
+        class Broken:
+            def reconcile_completed(self, db, limit):
+                raise RuntimeError("the repair step failed")
+
+        _old_row(db_session, timedelta(days=181))
+        monkeypatch.setattr(materialization, "MissionResultMaterializationService", Broken)
+
+        with pytest.raises(RuntimeError, match="the repair step failed"):
+            reconciler_scheduler.run_reconciliation_once()
+
+        assert _rows(db_session) == []
 
 
 # --------------------------------------------------------------------------- the row is written from the ledger and routes as they are
@@ -995,6 +1163,194 @@ class TestRoutesLeaveWhatTheyKnow:
         assert (row.kind, row.result_count, row.project_id, row.key_id) == ("evidence_capture", 3, project.id, key.id)
         entries = db_session.query(LedgerEntry).all()
         assert {entry.writer_key_id for entry in entries} == {key.id}
+
+    def test_a_document_search_keeps_its_project_results_and_length(self, client, db_session, monkeypatch):
+        from app.api.v1 import retrieval as retrieval_routes
+
+        user = _user(db_session, "agent@example.com")
+        headers, _ = _key(db_session, user)
+        project = _project(db_session, user)
+
+        class Found:
+            def search(self, **asked):
+                return [_chunk(project), _chunk(project)]
+
+        monkeypatch.setattr(retrieval_routes, "get_retrieval_service", lambda: Found())
+
+        scoped = client.post(
+            f"{API}/retrieval/search", headers=headers, json={"query": " copper tariffs ", "project_id": str(project.id)},
+        )
+        unscoped = client.post(f"{API}/retrieval/search", headers=headers, json={"query": "copper"})
+
+        assert (scoped.status_code, unscoped.status_code) == (200, 200), scoped.text
+        assert [(row.kind, row.project_id, row.result_count, row.query_length) for row in _rows(db_session)] == [
+            ("document_search", project.id, 2, len("copper tariffs")),
+            ("document_search", None, 2, len("copper")),
+        ]
+
+    def test_a_search_with_an_answer_keeps_its_project_sources_and_length(self, client, db_session, monkeypatch):
+        from app.api.v1 import search as search_routes
+        from app.services.rag_service import build_empty_scope_result
+
+        user = _user(db_session, "agent@example.com")
+        headers, _ = _key(db_session, user)
+        project = _project(db_session, user)
+
+        class Answers:
+            def run_query(self, **asked):
+                return {**build_empty_scope_result(search_mode="semantic"), "sources": [_chunk(project) for _ in range(3)]}
+
+        monkeypatch.setattr(search_routes, "get_rag_service", lambda: Answers())
+
+        answered = client.post(
+            f"{API}/search", headers=headers, json={"query": "copper tariffs", "project_id": str(project.id)},
+        )
+
+        assert answered.status_code == 200, answered.text
+        row = _only(db_session)
+        assert (row.kind, row.project_id, row.result_count, row.query_length) == ("document_search", project.id, 3, 14)
+
+    def test_a_unified_search_keeps_its_project_results_and_length(self, client, db_session, monkeypatch):
+        from app.api.v1 import pedr_search as pedr_routes
+        from app.schemas.pedr_search import PEDRSearchResult
+
+        user = _user(db_session, "agent@example.com")
+        headers, _ = _key(db_session, user)
+        project = _project(db_session, user)
+
+        async def found(payload, current_user, db):
+            response = pedr_routes._empty_search_response(payload)
+            response.results = [
+                PEDRSearchResult(chunk_id=f"chunk-{rank}", content="Copper rose.", rrf_score=0.5, rrf_rank=rank)
+                for rank in (1, 2)
+            ]
+            return response
+
+        monkeypatch.setattr(pedr_routes, "_pedr_search", found)
+
+        answered = client.post(
+            f"{API}/pedr/search", headers=headers, json={"query": "copper tariffs", "project_id": str(project.id)},
+        )
+
+        assert answered.status_code == 200, answered.text
+        row = _only(db_session)
+        assert (row.kind, row.project_id, row.result_count, row.query_length) == ("document_search", project.id, 2, 14)
+
+    def test_reading_a_document_keeps_its_project(self, client, db_session):
+        user = _user(db_session, "agent@example.com")
+        headers, _ = _key(db_session, user)
+        project = _project(db_session, user)
+        document = Document(project_id=project.id, name="notes.txt", mime_type="text/plain", content="Copper rose.")
+        db_session.add(document)
+        db_session.commit()
+
+        answers = [
+            client.get(f"{API}/documents/{document.id}", headers=headers),
+            client.get(f"{API}/documents/{document.id}/content", headers=headers),
+            client.get(f"{API}/documents/{document.id}/chunks", headers=headers),
+        ]
+
+        assert [answer.status_code for answer in answers] == [200, 200, 200], [answer.text for answer in answers]
+        assert [(row.kind, row.project_id, row.result_count) for row in _rows(db_session)] == [
+            ("document", project.id, None),
+            ("document_content", project.id, None),
+            ("document_chunks", project.id, 0),
+        ]
+
+    def test_reading_a_report_keeps_its_project(self, client, db_session):
+        user = _user(db_session, "agent@example.com")
+        headers, _ = _key(db_session, user)
+        project = _project(db_session, user)
+        report = Report(project_id=project.id, title="Copper in March", content="# Findings", owner_id=user.id)
+        db_session.add(report)
+        db_session.commit()
+
+        assert client.get(f"{API}/reports/{report.id}", headers=headers).status_code == 200
+
+        row = _only(db_session)
+        assert (row.kind, row.project_id) == ("report", project.id)
+
+    def test_a_session_note_a_promotion_and_one_entry_keep_their_project(self, client, db_session):
+        user = _user(db_session, "agent@example.com")
+        headers, _ = _key(db_session, user)
+        project = _project(db_session, user)
+        mission = _mission(db_session, project, user)
+        captured = client.post(
+            f"{API}/evidence/capture",
+            headers=headers,
+            json={
+                "project_id": str(project.id),
+                "mission_id": str(mission.id),
+                "session_key": "session-one",
+                "entries": [{"claim": "Copper rose", "source_url": "https://example.com/1", "disposition": "supporting"}],
+            },
+        )
+        assert captured.status_code == 201, captured.text
+        entry_id = captured.json()["entries"][0]["id"]
+
+        noted = client.put(
+            f"{API}/evidence/notes/summary",
+            headers=headers,
+            json={"project_id": str(project.id), "mission_id": str(mission.id), "session_key": "session-one", "content": "So far."},
+        )
+        read = client.get(f"{API}/evidence/{entry_id}", headers=headers)
+        promoted = client.post(
+            f"{API}/evidence/promote", headers=headers, json={"project_id": str(project.id), "session_key": "session-one"},
+        )
+
+        assert (noted.status_code, read.status_code, promoted.status_code) == (200, 200, 201), promoted.text
+        assert [(row.kind, row.project_id, row.mission_id) for row in _rows(db_session)] == [
+            ("evidence_capture", project.id, mission.id),
+            ("session_note", project.id, mission.id),
+            ("ledger_entry", project.id, mission.id),
+            ("session_promote", project.id, None),
+        ]
+
+    def test_a_mission_made_and_submitted_in_one_call_keeps_its_project_and_mission(self, client, db_session):
+        user = _user(db_session, "agent@example.com", role=ROLE_ADMIN)
+        headers, _ = _key(db_session, user)
+        project = _project(db_session, user)
+        payload = {
+            "mission_id": f"READS-{uuid4().hex[:8]}",
+            "title": "Counting check",
+            "objective": "Find out whether a mission made and submitted in one call keeps its project on the count.",
+            "success_criteria": ["The row names the project and the mission"],
+            "project_id": str(project.id),
+        }
+
+        made = client.post(f"{API}/missions/create-and-submit", headers=headers, json=payload)
+
+        assert made.status_code == 201, made.text
+        row = _only(db_session)
+        stored = db_session.query(Mission).filter(Mission.mission_id == payload["mission_id"]).one()
+        assert (row.kind, row.status_code, row.project_id, row.mission_id) == (
+            "mission_create_submit", 201, project.id, stored.id,
+        )
+
+    def test_a_stream_opened_with_a_token_in_its_address_leaves_its_caller(self, db_session):
+        """The event stream takes its token from the address, in a sign-in step of its own."""
+        from starlette.requests import Request
+
+        from app.core.security import require_authenticated_user_sse
+
+        user = _user(db_session, "person@example.com")
+        request = Request(
+            {"type": "http", "method": "GET", "path": "/", "query_string": b"",
+             "headers": [(b"user-agent", PACKAGE.encode())]},
+        )
+        notes = access_events._Notes()
+        held = access_events._notes.set(notes)
+        try:
+            signed_in = asyncio.run(
+                require_authenticated_user_sse(
+                    credentials=None, x_api_key=None, token=create_access_token(subject=str(user.id)), request=request,
+                )
+            )
+        finally:
+            access_events._notes.reset(held)
+
+        assert signed_in.user_id == user.id
+        assert notes.caller is not None and notes.caller.user_id == user.id
 
     def test_a_mission_made_and_submitted_keeps_its_project(self, client, db_session):
         user = _user(db_session, "agent@example.com", role=ROLE_ADMIN)
@@ -1017,6 +1373,6 @@ class TestRoutesLeaveWhatTheyKnow:
             ("mission_create", project.id),
             ("mission_submit", project.id),
         ]
-        assert rows[0].mission_id is None or isinstance(rows[0].mission_id, UUID)
-        assert rows[1].mission_id == UUID(created.json()["id"])
-        assert rows[1].status_code == submitted.status_code
+        assert submitted.status_code == 200, submitted.text
+        assert [row.mission_id for row in rows] == [UUID(created.json()["id"])] * 2
+        assert [row.status_code for row in rows] == [201, 200]

@@ -29,7 +29,7 @@ from app.services.admin_stats import AdminStatsService
 from app.services.metrics_aggregator import MetricsAggregator, get_metrics_aggregator
 from app.services.qdrant_service import QdrantService, get_qdrant_service
 from app.services.usage_recorder import summarize_usage
-from app.services.usage_review import DEFAULT_WEEKS, MAX_WEEKS, usage_review
+from app.services.usage_review import DEFAULT_WEEKS, EARLIEST_START, MAX_WEEKS, usage_review
 
 router = APIRouter(tags=["admin"])
 _EXPECTED_PAYLOAD_INDEXES = ("project_id", "document_id", "source_type")
@@ -323,6 +323,7 @@ def usage_review_route(
     ),
     start: date | None = Query(
         default=None,
+        ge=EARLIEST_START,
         description=(
             "The first day of the first period (UTC). Default: calendar weeks, Monday to Monday, "
             "ending with the week that holds today."

@@ -1,17 +1,20 @@
 """Counting the calls agents make (S69-READS).
 
-One small row is written for each call that was made with a valid API key, or that named
-itself as the MCP package. The web app's own page loads get none; they stay in the request
-logs. A row says what kind of call it was, who made it, whether it succeeded and how many
-results it returned.
+One small row is written for each call by a signed-in caller that was made with an API
+key, or that named itself as the MCP package. The web app's own page loads get none; they
+stay in the request logs. So does every call with nobody signed in, whatever it calls
+itself: anyone can send the package's name, and a count that a stranger can write to is a
+way to fill the table and to put words in front of whoever reads the review.
 
-Nothing sees the caller, the outcome and the result count in one place, so the row is put
-together by one middleware from what each step left behind: signing in leaves the caller,
-a route leaves the project, the mission, its result count and the length of what was
-searched for, and the middleware adds the response's status.
+A row says what kind of call it was, who made it, whether it succeeded and how many
+results it returned. Nothing sees the caller, the outcome and the result count in one
+place, so the row is put together by one middleware from what each step left behind:
+signing in leaves the caller, a route leaves the project, the mission, its result count
+and the length of what was searched for, and the middleware adds the response's status.
 
-Counting never costs the caller anything. The row is written after the response has gone
-out, and a row that cannot be written is logged as an error.
+Counting never costs the caller anything. The row is written after the answer has gone
+out, on threads kept for the purpose, and a row that cannot be written is logged as an
+error.
 
 These rows are a count. Nothing reads them to decide what a caller may do.
 """
@@ -20,8 +23,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -57,9 +62,13 @@ TOOL_CALL_MAX_LENGTH = 64
 PURPOSE_HEADER = "x-tracelab-purpose"
 BENCHMARK = "benchmark"
 
-# A call with nobody signed in is counted on the strength of the name it sent, and anyone
-# can send that name. So only this many are counted a minute; the rest are left out.
-ANONYMOUS_PER_MINUTE = 30
+# Rows are written on this many threads of their own, so that a slow database cannot use up
+# the threads the rest of the app shares. That also bounds the connections counting holds.
+WRITERS = 2
+
+# With this many rows waiting to be written the database is not keeping up. Further rows are
+# left out, and the log says so, until there is room again.
+MAX_WAITING = 200
 
 OTHER = "other"
 
@@ -149,8 +158,10 @@ def kind_of(endpoint: Any) -> str:
 
 
 def is_counted(caller: AuthenticatedUser | None, client: str | None) -> bool:
-    """Whether a call gets a row: made with a valid key, or naming itself as the package."""
-    if caller is not None and caller.api_key_id is not None:
+    """Whether a call gets a row: someone is signed in, with a key or under the package's name."""
+    if caller is None:
+        return False
+    if caller.api_key_id is not None:
         return True
     return client is not None and client.startswith(PACKAGE_CLIENT)
 
@@ -166,6 +177,7 @@ class _Notes:
     project_id: UUID | None = None
     mission_id: UUID | None = None
     results: int | None = None
+    page: int | None = None
     query: str | None = None
 
 
@@ -184,6 +196,7 @@ def note(
     project_id: UUID | None = None,
     mission_id: UUID | None = None,
     results: int | None = None,
+    page: int | None = None,
     query: str | None = None,
 ) -> None:
     """A route leaves what it knows about the call here. Outside a request this does nothing.
@@ -199,41 +212,10 @@ def note(
         notes.mission_id = mission_id
     if results is not None:
         notes.results = results
+    if page is not None:
+        notes.page = page
     if query is not None:
         notes.query = query
-
-
-# --------------------------------------------------------------------------- calls with nobody signed in
-
-
-class _AnonymousBudget:
-    """How many calls with nobody signed in have been counted this minute.
-
-    Used from the event loop only, so it needs no lock.
-    """
-
-    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
-        self._clock = clock
-        self._minute: int | None = None
-        self._counted = 0
-
-    def take(self) -> bool:
-        """Whether one more may be counted. Says so in the log the first time it refuses in a minute."""
-        minute = int(self._clock() // 60)
-        if minute != self._minute:
-            self._minute, self._counted = minute, 0
-        self._counted += 1
-        if self._counted <= ANONYMOUS_PER_MINUTE:
-            return True
-        if self._counted == ANONYMOUS_PER_MINUTE + 1:
-            logger.warning(
-                "calls with nobody signed in have passed %s a minute; the rest of this minute are not counted",
-                ANONYMOUS_PER_MINUTE,
-            )
-        return False
-
-
-_anonymous = _AnonymousBudget()
 
 
 # --------------------------------------------------------------------------- the row
@@ -266,9 +248,7 @@ def _row_for(
     headers = Headers(scope=scope)
     client = client_string(headers.get("user-agent"))
     caller = notes.caller
-    if not is_counted(caller, client):
-        return None
-    if caller is None and not _anonymous.take():
+    if caller is None or not is_counted(caller, client):
         return None
 
     endpoint = scope.get("endpoint")
@@ -281,15 +261,16 @@ def _row_for(
         "method": str(scope.get("method", ""))[:8],
         "status_code": status_code,
         "duration_ms": duration_ms,
-        "signed_in_by": None if caller is None else (KEY if caller.api_key_id is not None else SIGNED_IN),
-        "key_id": caller.api_key_id if caller is not None else None,
-        "user_id": caller.user_id if caller is not None else None,
-        "role": caller.role if caller is not None else None,
+        "signed_in_by": KEY if caller.api_key_id is not None else SIGNED_IN,
+        "key_id": caller.api_key_id,
+        "user_id": caller.user_id,
+        "role": caller.role,
         "client": client,
         "tool_call": stored_header(headers.get(TOOL_CALL_HEADER), TOOL_CALL_MAX_LENGTH),
         "project_id": notes.project_id or _named_in_the_address(scope, "project_id"),
         "mission_id": notes.mission_id or _named_in_the_address(scope, "mission_id"),
         "result_count": notes.results,
+        "page": notes.page,
         "purpose": BENCHMARK if purpose == BENCHMARK else None,
         "query_length": len(query) if query is not None else None,
         "query_text": query if query is not None and settings.access_events_store_query else None,
@@ -314,8 +295,81 @@ def _write(values: dict[str, Any]) -> None:
         db.close()
 
 
+class _OncePerMinute:
+    """Says yes at most once a minute, so that a standing fault does not fill the log."""
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock = clock
+        self._last: float | None = None
+
+    def __call__(self) -> bool:
+        now = self._clock()
+        if self._last is not None and now - self._last < 60:
+            return False
+        self._last = now
+        return True
+
+
+_writers = ThreadPoolExecutor(max_workers=WRITERS, thread_name_prefix="access-events")
+_room = threading.BoundedSemaphore(MAX_WAITING)
+_behind = _OncePerMinute()
+
+
+def _write_and_make_room(values: dict[str, Any], room: threading.BoundedSemaphore) -> None:
+    """Write one row, then give back its place among those waiting, whatever became of it."""
+    try:
+        _write(values)
+    finally:
+        room.release()
+
+
+# The rows of calls that failed with an error of the server's, still being written.
+_later: set[asyncio.Task[None]] = set()
+
+
+async def _count(scope: Scope, notes: _Notes, status_code: int, arrived_at: datetime, duration_ms: int) -> None:
+    """Write the row for a finished call, if it is one that is counted. Never raises."""
+    try:
+        values = _row_for(scope, notes, status_code, arrived_at, duration_ms)
+        if values is None:
+            return
+        room = _room
+        if not room.acquire(blocking=False):
+            if _behind():
+                logger.error(
+                    "access events are not being counted: %s rows are waiting to be written", MAX_WAITING,
+                )
+            return
+        try:
+            written = asyncio.get_running_loop().run_in_executor(_writers, _write_and_make_room, values, room)
+        except BaseException:
+            room.release()
+            raise
+        await written
+    except Exception as error:
+        # A database error's own text repeats the statement and the row's values, and
+        # with storing switched on those include what was searched for. So only the
+        # database's first line is logged for one, and the traceback for anything else.
+        from_the_database = isinstance(error, SQLAlchemyError)
+        logger.error(
+            "access event not counted: %s %s answered %s: %s",
+            scope.get("method"),
+            handler_name(scope.get("endpoint")) or "no route",
+            status_code,
+            _reason(error),
+            exc_info=not from_the_database,
+        )
+
+
+def _count_later(scope: Scope, notes: _Notes, status_code: int, arrived_at: datetime, duration_ms: int) -> None:
+    """Write the row without being waited for."""
+    task = asyncio.get_running_loop().create_task(_count(scope, notes, status_code, arrived_at, duration_ms))
+    _later.add(task)
+    task.add_done_callback(_later.discard)
+
+
 class AccessEventsMiddleware:
-    """Writes the row for a counted call once its response has gone out."""
+    """Writes the row for a counted call once its answer has gone out."""
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
@@ -329,45 +383,31 @@ class AccessEventsMiddleware:
         notes = _Notes()
         token = _notes.set(notes)
         status_code: int | None = None
+        answered: float | None = None
 
         async def send_and_see(message: Message) -> None:
-            nonlocal status_code
+            nonlocal status_code, answered
             if message["type"] == "http.response.start":
                 status_code = message["status"]
             await send(message)
+            if message["type"] == "http.response.body" and not message.get("more_body", False):
+                answered = time.monotonic()
+
+        def took() -> int:
+            """From arrival to the end of the answer, not of any work the route did after it."""
+            return int(((answered if answered is not None else time.monotonic()) - started) * 1000)
 
         try:
             await self.app(scope, receive, send_and_see)
         except Exception:
-            # Nothing was sent: the server's own error handler answers 500 after this.
-            await self._count(scope, notes, status_code or 500, arrived_at, started)
+            # The server answers 500 only once this has been raised again, so the row is
+            # written afterwards and is not waited for.
+            _count_later(scope, notes, status_code or 500, arrived_at, took())
             raise
         else:
-            await self._count(scope, notes, status_code or 500, arrived_at, started)
+            await _count(scope, notes, status_code or 500, arrived_at, took())
         finally:
             _notes.reset(token)
-
-    async def _count(
-        self, scope: Scope, notes: _Notes, status_code: int, arrived_at: datetime, started: float,
-    ) -> None:
-        try:
-            duration_ms = int((time.monotonic() - started) * 1000)
-            values = _row_for(scope, notes, status_code, arrived_at, duration_ms)
-            if values is not None:
-                await asyncio.to_thread(_write, values)
-        except Exception as error:
-            # A database error's own text repeats the statement and the row's values, and
-            # with storing switched on those include what was searched for. So only the
-            # database's first line is logged for one, and the traceback for anything else.
-            from_the_database = isinstance(error, SQLAlchemyError)
-            logger.error(
-                "access event not counted: %s %s answered %s: %s",
-                scope.get("method"),
-                handler_name(scope.get("endpoint")) or "no route",
-                status_code,
-                _reason(error),
-                exc_info=not from_the_database,
-            )
 
 
 # --------------------------------------------------------------------------- kept 180 days

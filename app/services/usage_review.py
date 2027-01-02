@@ -2,7 +2,7 @@
 
 Three groups of calls are kept apart. The service account's are the DeepSearch worker's.
 A benchmark's are those sent with the benchmark label. Everything else that was counted is
-an agent's, including a call refused before anyone was signed in.
+an agent's.
 
 Two figures say whether agents look at what is already known before they start new
 research. A research start is a mission an agent submitted, or an evidence session an
@@ -13,7 +13,12 @@ A recall call is a ledger search, a document search or an ask.
 - Recall before research: the share of research starts whose caller made a successful
   recall call on the same project in the sixty minutes before.
 - Ledger recall per research start: successful ledger searches that returned at least
-  one entry, divided by research starts.
+  one entry, divided by research starts. A search read on through its pages is one search.
+
+The ledger is older than the count, and rows of the count are removed after 180 days. So
+a week may have been counted only in part, and says so. A research start is one only when
+it was made while calls were being counted: a session from before that has no searches to
+be set against.
 
 Read side only. Nothing here limits, blocks or bills.
 """
@@ -41,6 +46,7 @@ from app.schemas.usage_review import (
     ClientCalls,
     LedgerRecallPerResearchStart,
     MissionWaits,
+    OtherClients,
     RecallBeforeResearch,
     ResearchStarts,
     TableRow,
@@ -52,6 +58,12 @@ from app.services.evidence_ledger import MCP_AGENT_ORIGIN
 
 DEFAULT_WEEKS = 4
 MAX_WEEKS = 26
+
+# Nothing was counted before 2027. A first day earlier than this can only be a mistake.
+EARLIEST_START = date(2020, 1, 1)
+
+# A caller chooses the name it sends. This many clients are named; the rest are added up.
+CLIENTS_NAMED = 10
 
 # The rows of the plan's "One week of calls" table, in its order. A ledger search is in
 # two of them, as it was there.
@@ -125,9 +137,14 @@ def _periods(now: datetime, weeks: int, start: date | None) -> list[tuple[dateti
     if start is None:
         this_monday = now.date() - timedelta(days=now.weekday())
         start = this_monday - timedelta(weeks=weeks - 1)
-    first = datetime.combine(start, time.min)
-    periods = [(first + timedelta(weeks=index), first + timedelta(weeks=index + 1)) for index in range(weeks)]
-    return [(begins, ends) for begins, ends in periods if begins <= now]
+    elif start < EARLIEST_START:
+        raise ValueError(f"start must be {EARLIEST_START.isoformat()} or later")
+    periods = []
+    begins = datetime.combine(start, time.min)
+    while len(periods) < weeks and begins <= now:
+        periods.append((begins, begins + timedelta(weeks=1)))
+        begins = periods[-1][1]
+    return periods
 
 
 def _call_groups(db: Session, begins: datetime, ends: datetime) -> dict[str, CallGroup]:
@@ -161,10 +178,17 @@ def _call_groups(db: Session, begins: datetime, ends: datetime) -> dict[str, Cal
             for client, kinds in by_client[name].items()
         ]
         clients.sort(key=lambda entry: (-entry.calls, entry.client or ""))
-        # Every fixed name first and in its order; then any name a later version stored.
-        kinds = {kind: by_kind[name].get(kind, 0) for kind in KINDS}
+        named, others = clients[:CLIENTS_NAMED], clients[CLIENTS_NAMED:]
+        # The fixed names first and in their order; then any name a later version stored.
+        kinds = {kind: by_kind[name][kind] for kind in KINDS if kind in by_kind[name]}
         kinds.update({kind: count for kind, count in sorted(by_kind[name].items()) if kind not in kinds})
-        return CallGroup(calls=calls[name], succeeded=succeeded[name], by_kind=kinds, by_client=clients)
+        return CallGroup(
+            calls=calls[name],
+            succeeded=succeeded[name],
+            by_kind=kinds,
+            by_client=named,
+            other_clients=OtherClients(names=len(others), calls=sum(entry.calls for entry in others)),
+        )
 
     return {name: group(name) for name in (_AGENT, _SERVICE_ACCOUNT, _BENCHMARK)}
 
@@ -172,7 +196,7 @@ def _call_groups(db: Session, begins: datetime, ends: datetime) -> dict[str, Cal
 def _table(agents: CallGroup) -> list[TableRow]:
     rows = []
     for name, label, kinds in TABLE_ROWS:
-        counts = {kind: agents.by_kind.get(kind, 0) for kind in kinds}
+        counts = {kind: agents.by_kind[kind] for kind in kinds if kind in agents.by_kind}
         rows.append(TableRow(row=name, label=label, calls=sum(counts.values()), kinds=counts))
     return rows
 
@@ -247,18 +271,20 @@ def _begun_evidence_sessions(db: Session, begins: datetime, ends: datetime) -> l
     """The evidence sessions agents began in the period.
 
     A session is a project's session key. It began when its earliest entry was written, and
-    it is an agent's start when an agent captured that entry.
+    it is an agent's start when an agent captured that entry. Only the earliest entries are
+    read: one row for each session that began in the period, however long the ledger is.
     """
     earliest = func.min(LedgerEntry.created_at)
-    began_here = {
-        (project_id, session_key)
-        for project_id, session_key, _ in db.query(LedgerEntry.project_id, LedgerEntry.session_key, earliest)
+    began = (
+        db.query(
+            LedgerEntry.project_id.label("project_id"),
+            LedgerEntry.session_key.label("session_key"),
+            earliest.label("began_at"),
+        )
         .group_by(LedgerEntry.project_id, LedgerEntry.session_key)
         .having(earliest >= begins, earliest < ends)
-        .all()
-    }
-    if not began_here:
-        return []
+        .subquery()
+    )
     entries = (
         db.query(
             LedgerEntry.project_id,
@@ -270,15 +296,23 @@ def _begun_evidence_sessions(db: Session, begins: datetime, ends: datetime) -> l
             LedgerEntry.writer_client,
             LedgerEntry.owner_id,
         )
-        .filter(LedgerEntry.created_at >= begins, LedgerEntry.created_at < ends)
+        .join(
+            began,
+            and_(
+                LedgerEntry.project_id == began.c.project_id,
+                LedgerEntry.session_key == began.c.session_key,
+                LedgerEntry.created_at == began.c.began_at,
+            ),
+        )
         .order_by(LedgerEntry.created_at, LedgerEntry.id)
         .all()
     )
     starts: list[_Start] = []
     seen: set[tuple[Any, str]] = set()
     for project_id, session_key, created_at, origin, writer_kind, writer_key_id, writer_client, owner_id in entries:
+        # Entries captured in one call can share their time to the microsecond.
         session = (project_id, session_key)
-        if session not in began_here or session in seen:
+        if session in seen:
             continue
         seen.add(session)
         if _captured_by_an_agent(origin, writer_kind, writer_client):
@@ -295,6 +329,7 @@ def _recall_calls(db: Session, begins: datetime, ends: datetime) -> list[tuple[A
             AccessEvent.user_id,
             AccessEvent.project_id,
             AccessEvent.result_count,
+            AccessEvent.page,
         )
         .filter(
             AccessEvent.occurred_at >= begins - RECALL_WINDOW,
@@ -318,24 +353,37 @@ def _preceded_by_recall(start: _Start, recalls: dict[_Caller, list[tuple[datetim
     return False
 
 
-def _week(db: Session, begins: datetime, ends: datetime, now: datetime, begun: list[_Start]) -> UsageWeek:
+def _week(
+    db: Session,
+    begins: datetime,
+    ends: datetime,
+    now: datetime,
+    begun: list[_Start],
+    counted_since: datetime | None,
+) -> UsageWeek:
     groups = _call_groups(db, begins, ends)
     submits = _submitted_missions(db, begins, ends)
     sessions = [start for start in begun if begins <= start.at < ends]
     starts = submits + sessions
+    # Whether recall came first can be said only of a start whose hour before was counted whole.
+    with_their_hour = [
+        start for start in starts if counted_since is not None and start.at - RECALL_WINDOW >= counted_since
+    ]
 
     recalls: dict[_Caller, list[tuple[datetime, str, UUID | None]]] = defaultdict(list)
     ledger_searches_with_results = 0
-    for at, kind, key_id, user_id, project_id, result_count in _recall_calls(db, begins, ends):
+    for at, kind, key_id, user_id, project_id, result_count, page in _recall_calls(db, begins, ends):
         recalls[_caller(key_id, user_id)].append((at, kind, project_id))
-        if kind == "ledger_search" and at >= begins and (result_count or 0) >= 1:
+        # A search read on through its pages is one search, so only first pages are counted.
+        if kind == "ledger_search" and at >= begins and page == 1 and (result_count or 0) >= 1:
             ledger_searches_with_results += 1
-    preceded = sum(1 for start in starts if _preceded_by_recall(start, recalls))
+    preceded = sum(1 for start in with_their_hour if _preceded_by_recall(start, recalls))
 
     return UsageWeek(
         start=begins.date(),
         end=ends.date(),
         complete=ends <= now,
+        fully_counted=counted_since is not None and counted_since <= begins,
         agents=groups[_AGENT],
         service_account=groups[_SERVICE_ACCOUNT],
         benchmark=groups[_BENCHMARK],
@@ -346,9 +394,9 @@ def _week(db: Session, begins: datetime, ends: datetime, now: datetime, begun: l
             mission_submits=len(submits), evidence_sessions=len(sessions), total=len(starts),
         ),
         recall_before_research=RecallBeforeResearch(
-            starts=len(starts),
+            starts=len(with_their_hour),
             preceded_by_recall=preceded,
-            share=round(preceded / len(starts), 4) if starts else None,
+            share=round(preceded / len(with_their_hour), 4) if with_their_hour else None,
         ),
         ledger_recall_per_research_start=LedgerRecallPerResearchStart(
             ledger_searches_with_results=ledger_searches_with_results,
@@ -373,12 +421,15 @@ def usage_review(
     """
     now = now or datetime.utcnow()
     periods = _periods(now, weeks, start)
-    # Found once for the whole span: telling when a session began means reading the ledger through.
-    begun = _begun_evidence_sessions(db, periods[0][0], periods[-1][1]) if periods else []
+    counted_since = db.query(func.min(AccessEvent.occurred_at)).scalar()
+    begun: list[_Start] = []
+    if periods and counted_since is not None:
+        # Found once for the whole span, and only from the moment calls were being counted.
+        begun = _begun_evidence_sessions(db, max(periods[0][0], counted_since), periods[-1][1])
     return UsageReviewResponse(
         generated_at=now,
-        counted_since=db.query(func.min(AccessEvent.occurred_at)).scalar(),
+        counted_since=counted_since,
         kept_days=KEEP_DAYS,
         query_text_stored=settings.access_events_store_query,
-        weeks=[_week(db, begins, ends, now, begun) for begins, ends in periods],
+        weeks=[_week(db, begins, ends, now, begun, counted_since) for begins, ends in periods],
     )

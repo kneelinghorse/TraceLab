@@ -58,6 +58,9 @@ def run_reconciliation_once() -> dict[str, int]:
     from app.services.result_materialization import MissionResultMaterializationService
     from app.services.usage_recorder import sweep_unrecorded_terminal_missions
 
+    # First and on its own, so that no failure below can leave old rows standing.
+    _prune_access_events()
+
     db = SessionLocal()
     try:
         summary = MissionResultMaterializationService().reconcile_completed(
@@ -72,25 +75,30 @@ def run_reconciliation_once() -> dict[str, int]:
             "failed": summary.failed,
             "skipped_soft_deleted": summary.skipped_soft_deleted,
             "usage_recorded": usage_recorded,
-            "access_events_pruned": _prune_access_events(db),
         }
     finally:
         db.close()
 
 
-def _prune_access_events(db) -> int:
+def _prune_access_events() -> None:
     """Remove the counts of agent calls that are past their 180 days (S69-READS).
 
     Housekeeping only: a failure here is logged and leaves the rest of the pass as it was.
+    How many rows went is logged, and is not among the pass's counts, which the public
+    health route shows.
     """
     from app.core import access_events
 
+    db = SessionLocal()
     try:
-        return access_events.prune(db)
+        removed = access_events.prune(db)
+        if removed:
+            logger.info("access events past their %s days removed: %s", access_events.KEEP_DAYS, removed)
     except Exception:
         db.rollback()
         logger.error("access events were not pruned", exc_info=True)
-        return 0
+    finally:
+        db.close()
 
 
 async def run_tick() -> None:

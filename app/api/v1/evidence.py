@@ -250,7 +250,7 @@ def list_evidence(
         source_id=source_id,
         related_filter=related_filter,
     )
-    access_events.note(results=len(entries) + len(notes))
+    access_events.note(results=len(entries) + len(notes), page=page)
     return LedgerListResponse(
         entries=entries,
         notes=notes,
@@ -305,7 +305,7 @@ def search_evidence(
         related_filter=related_filter,
     )
     # How many came back on this page: a page past the end returns none.
-    access_events.note(results=len(entries), query=keyword)
+    access_events.note(results=len(entries), page=page, query=keyword)
     return LedgerSearchResponse(
         entries=entries,
         total=total,

@@ -31,16 +31,19 @@ class AccessEvent(Base):
     status_code = Column(Integer, nullable=False)
     # From the call's arrival to the end of its answer.
     duration_ms = Column(Integer, nullable=True)
-    # "key", "token", or empty when the call was refused before anyone was signed in.
-    signed_in_by = Column(String(16), nullable=True)
+    # "key" or "token". Every row has its caller: a call with nobody signed in is not counted.
+    signed_in_by = Column(String(16), nullable=False)
     key_id = Column(GUID(), nullable=True)
-    user_id = Column(GUID(), nullable=True)
-    role = Column(String(16), nullable=True)
+    user_id = Column(GUID(), nullable=False)
+    # As wide as the users table's own.
+    role = Column(String(50), nullable=False)
     client = Column(String(CLIENT_MAX_LENGTH), nullable=True)
     tool_call = Column(String(64), nullable=True)
     project_id = Column(GUID(), nullable=True)
     mission_id = Column(GUID(), nullable=True)
     result_count = Column(Integer, nullable=True)
+    # Which page of a ledger search or list was asked for.
+    page = Column(Integer, nullable=True)
     purpose = Column(String(32), nullable=True)
     query_length = Column(Integer, nullable=True)
     # Empty unless ACCESS_EVENTS_STORE_QUERY is on.
