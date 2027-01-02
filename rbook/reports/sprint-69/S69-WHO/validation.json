@@ -53,9 +53,32 @@
     "read_only": "2027-01-02 00:55 UTC: schema at 059_report_origin; one session not idle, no open transaction older than a second, none idle in a transaction; about 723 missions, 76,433 ledger entries, 751 reports, 1,900 documents and 10 keys by the planner's estimate.",
     "display_names": "2027-01-02 01:13 UTC, counts only: 7 users, all active; none has an @ in the display name, none is the sign-in address, none is empty, none is longer than 100. 614 of 620 missions had no created_by."
   },
+  "production": {
+    "merged_as": "7ed3f525 (pull request 450, squash), 2027-01-02 02:43 UTC",
+    "ci_before_merge": "all nine required checks passed on the pull request's last commit, 5e5f6255",
+    "before_the_merge": "read-only, 02:43:03 UTC: schema at 059_report_origin; 6 sessions, none in a transaction; no lock held on any of the five tables; no mission being worked on",
+    "deploy": "the API reported the new commit 38 seconds after the merge and the web app reports it too. Post-Deploy Check run 53237443402: wait-for-deploy succeeded and production-smoke succeeded. The new deployment's first request, at 02:43:56 UTC, was answered 200",
+    "schema": "read-only, 02:44:08 UTC: alembic_version is 060_row_writers; missions, ledger_entries, reports and documents each have the four writer columns; api_keys has last_client; no foreign key runs from the four tables to api_keys",
+    "acceptance": {
+      "how": "the 2.2.2 release file (sha256 6a3d2c2c...12312c) installed into an empty folder and driven through an MCP client with this machine's own stored sign-in, in the project \"Sprint 69 acceptance\" only: a draft mission (S69-WHO-ACCEPT-A1), an evidence batch of two entries and a brief promoted from it. Then the rows were read back, read-only",
+      "mission": "writer_kind key; writer_key_id a178a0b2-f614-46b4-a7da-6808292f238c; the stored copy of the key's name equals the key's name; writer_client \"tracelab-mcp/2.2.2 (darwin)\"; created_by is the key owner's display name",
+      "ledger_entries": "both: writer_kind key, the same key id, the name copy equal, the same client",
+      "brief": "the report row: writer_kind key, the same key id, the name copy equal, the same client",
+      "the_key": "last_client \"tracelab-mcp/2.2.2 (darwin)\", last used 02:44:26 UTC",
+      "older_package": "the package installed on this machine for agent sessions (2.1.2, which does not name itself) then wrote one evidence entry and promoted it to a document, in the same project. Entry, report and document: writer_kind key, the same key id, the name copy equal, writer_client \"node\". The key's last_client changed to \"node\" at 02:45:10 UTC, at once"
+    },
+    "count": {
+      "what": "every row of the four tables created since the new deployment first answered (02:43:56 UTC), read at 02:45:30 UTC, grouped by how it was written",
+      "result": "7 rows: 1 mission, 3 ledger entries, 2 reports, 1 document. None without a writer. All written with a key; none of those without the key's id and name; no other row carrying a key",
+      "what_it_covered": "two generations of the package (2.2.2 and 2.1.2). Not yet covered, because no such row existed 90 seconds after the deploy: rows written from the web app, by the DeepSearch worker, and by the server itself. Tests cover those on SQLite and PostgreSQL; the count is run again at the sprint's close",
+      "query": "select writer_kind, writer_client, count(*), count(*) filter (where writer_kind = 'key' and (writer_key_id is null or writer_key_name is null)) from <table> where <created_at, or uploaded_at for documents> >= timestamp '2027-01-02 02:43:56' group by 1, 2"
+    },
+    "left_in_production": "in the acceptance project: the draft mission S69-WHO-ACCEPT-A1, three ledger entries, two briefs and one document made from a brief. The MCP cannot delete them",
+    "not_checked_on_production": "Settings showing the client beside a key was not looked at on production: this session does not sign in there. The key list route's answer is covered by tests and the page by the browser tests against a production build."
+  },
   "criteria": {
-    "a mission, an evidence batch and a brief created through the MCP client on production carry the key snapshot and the client string": "checked after the deploy; added to this receipt then",
-    "a production count of rows created after deploy finds none without its writer and none written with a key without that key's snapshot": "checked after the deploy; added to this receipt then",
+    "a mission, an evidence batch and a brief created through the MCP client on production carry the key snapshot and the client string": "met on production, 2027-01-02: see production.acceptance",
+    "a production count of rows created after deploy finds none without its writer and none written with a key without that key's snapshot": "met for the rows written so far, 2027-01-02: see production.count. It is run again at the sprint's close, when the server's own rows and the web app's exist",
     "a test revokes a key that authored a row and the row keeps its snapshot; no foreign key points at the key table": "met: the test revokes through the API and reads the row back; a second renames the key and older rows keep the old name; a third reads the four tables' foreign keys from the models, and on PostgreSQL the key's row is deleted under a written row",
     "missions.created_by is filled from the signed-in principal when the caller sends none, and the contract is updated": "met: tests for none, empty, spaces, a sent name, a long display name, spaces around it, and the create-and-submit route; the contract's section \"Who created a mission\"",
     "built from source, the package sends the host agent's name once the handshake supplies it and one id per tool call": "met from source on pull request 451: the installed-package check drives 75 tool calls and asserts the agent's name on every request, one id per call never reused, and three calls at once keeping their own ids. It is not merged: no package change goes to main before 2.2.2 is on the registry."
