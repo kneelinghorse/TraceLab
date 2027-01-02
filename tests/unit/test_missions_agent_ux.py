@@ -113,8 +113,9 @@ class _MissionServiceStub:
         self.mission.status = update_data.status
         return self.mission
 
-    def create_mission(self, _db, data):
+    def create_mission(self, _db, data, *, writer, author=None):
         self.calls.append(("create_mission", data.mission_id))
+        self.written_by = (writer, author)
         self.mission.mission_id = data.mission_id
         return self.mission
 
@@ -187,6 +188,10 @@ def test_create_and_submit_endpoint_queues_immediately(mission_client, auth_head
     assert body["status"] == "queued"
     assert "created and" in body["message"].lower()
     assert ("create_mission", "B22.4") in service.calls
+    # The route hands the service its caller: how they signed in, and their name as the author.
+    writer, author = service.written_by
+    assert (writer.kind, writer.key_id, writer.client) == ("token", None, "testclient")
+    assert author
 
 
 def test_submit_without_project_returns_actionable_error(monkeypatch, auth_headers):

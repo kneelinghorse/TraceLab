@@ -352,10 +352,31 @@ class TestMissions:
             f"{API}/missions", json=_mission_payload(project, **forged), headers=_token(member),
         )
 
-        assert created.status_code in (201, 422), created.text
-        if created.status_code == 201:
-            assert _writer(_fresh(db_session, Mission, created.json()["id"])) == ("token", None, None, BROWSER)
-            assert not set(created.json()) & set(WRITER_COLUMNS)
+        assert created.status_code == 201, created.text
+        assert _writer(_fresh(db_session, Mission, created.json()["id"])) == ("token", None, None, BROWSER)
+        assert not set(created.json()) & set(WRITER_COLUMNS)
+
+    def test_an_update_cannot_rewrite_the_record(self, client, db_session, rbac_on):
+        member = _user(db_session, "rewriter@example.com")
+        project = _project(db_session, member)
+        headers, key = _key(db_session, member)
+        created = client.post(f"{API}/missions", json=_mission_payload(project), headers=headers)
+        assert created.status_code == 201, created.text
+
+        updated = client.patch(
+            f"{API}/missions/{created.json()['id']}",
+            json={
+                "title": "Renamed by somebody else",
+                "writer_kind": "server", "writer_key_id": None,
+                "writer_key_name": "Somebody else's key", "writer_client": "forged/1.0",
+            },
+            headers=_token(member),
+        )
+
+        assert updated.status_code == 200, updated.text
+        mission = _fresh(db_session, Mission, created.json()["id"])
+        assert mission.title == "Renamed by somebody else"
+        assert _writer(mission) == ("key", key.id, KEY_NAME, PACKAGE)
 
     def test_reading_a_mission_does_not_serve_the_record(self, client, db_session, rbac_on):
         member = _user(db_session, "reader@example.com")
@@ -812,10 +833,35 @@ class TestDocuments:
             headers={**_token(_seed_user(db_session)), "Idempotency-Key": "who-document-2"},
         )
 
-        assert registered.status_code in (201, 422), registered.text
-        if registered.status_code == 201:
-            document = _fresh(db_session, Document, registered.json()["id"])
-            assert _writer(document) == ("token", None, None, BROWSER)
+        assert registered.status_code == 201, registered.text
+        document = _fresh(db_session, Document, registered.json()["id"])
+        assert _writer(document) == ("token", None, None, BROWSER)
+
+    def test_an_update_cannot_rewrite_a_documents_record(self, client, db_session, project, monkeypatch, tmp_path):
+        monkeypatch.setattr(settings, "onboarding_ingest_root", str(tmp_path))
+        note = tmp_path / "kept.md"
+        note.write_text("# Title\n\nContent.")
+        headers, key = _key(db_session, _seed_user(db_session))
+        registered = client.post(
+            f"{API}/documents",
+            json={
+                "project_id": str(project.id), "name": "Kept", "file_path": str(note),
+                "file_type": "notes", "mime_type": "text/markdown", "validation_status": "pending",
+            },
+            headers={**headers, "Idempotency-Key": "who-document-3"},
+        )
+        assert registered.status_code == 201, registered.text
+
+        updated = client.patch(
+            f"{API}/documents/{registered.json()['id']}",
+            json={"name": "Renamed", "writer_kind": "server", "writer_key_name": "Somebody else's key"},
+            headers=_token(_seed_user(db_session)),
+        )
+
+        assert updated.status_code == 200, updated.text
+        document = _fresh(db_session, Document, registered.json()["id"])
+        assert document.name == "Renamed"
+        assert _writer(document) == ("key", key.id, KEY_NAME, PACKAGE)
 
     @pytest.mark.parametrize("with_report", [True, False], ids=["from its report", "from its result text"])
     def test_a_document_promoted_from_a_mission_names_its_caller(

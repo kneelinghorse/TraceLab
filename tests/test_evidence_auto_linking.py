@@ -73,6 +73,10 @@ CREATE TABLE IF NOT EXISTS documents (
     deleted_by VARCHAR(100),
     owner_id CHAR(36),
     workspace_id CHAR(36),
+    writer_kind VARCHAR(16),
+    writer_key_id CHAR(36),
+    writer_key_name VARCHAR(255),
+    writer_client VARCHAR(200),
     FOREIGN KEY(project_id) REFERENCES projects (id) ON DELETE CASCADE
 )
 """

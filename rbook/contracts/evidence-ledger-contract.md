@@ -377,6 +377,15 @@ Clients must never send `origin`, `source_id`, `source_sighting_count`,
   cited that source and is always at least one.
 - Ownership and workspace are derived from the authenticated principal and
   project; callers cannot self-assign tenancy.
+- Every new entry records how it was written, in four columns the server sets
+  once: `writer_kind` (`key` or `token`; an entry is never the server's own),
+  `writer_key_id` and `writer_key_name` for an entry written with a key, and
+  `writer_client`, what the request named itself as. An entry the DeepSearch
+  worker delivers names the service key it delivered with. The key id is not a
+  foreign key, so an entry keeps it after the key is revoked. These columns are
+  in no request, no response and no part of the DeepSearch delivery payload, and
+  they are never read to decide access. The mission-authoring contract describes
+  them in full.
 
 Allowed dispositions are:
 
