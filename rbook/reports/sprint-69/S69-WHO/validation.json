@@ -11,18 +11,19 @@
     "the_key": "api_keys.last_client holds the client that last used the key. A change of client is written at once with its time; otherwise the time is written at most once a minute, as before. GET /auth/api-keys serves it to the key's owner and Settings shows it beside the last-used time.",
     "the_author": "missions.created_by is the caller's display name, trimmed and cut to 100 characters, when the caller sends none or only spaces. A name the caller sends is kept. The Librarian still writes \"librarian\" and the dormant Python MCP server still writes \"mcp-tool\".",
     "how_it_is_enforced": "every function that builds one of the four rows takes the writer as a required keyword argument. A test reads every file under app/ and fails when one of the four models is built without it, whether the construction is written by name, under another name, through a module, from a relative import, through a second name for the model or as cls(...) in the model's own class; a written-out written_by(None) does not count. A second test refuses rows added around the models.",
-    "migration": "060_row_writers, after 059_report_origin. It takes the locks on all five tables in one NOWAIT statement, tried again for up to 30 seconds (app/core/migration_locks.py), then adds the columns. It holds all the tables or none and never queues. Downgrade removes the columns the same way.",
+    "migration": "060_row_writers, after 059_report_origin. It takes the locks on all five tables in one NOWAIT statement, tried again every fifth of a second for up to 30 seconds (app/core/migration_locks.py), then adds the columns. It holds all the tables or none and never queues. If it cannot get them it fails, having changed nothing, and the error names the sessions that hold them. Downgrade removes the columns the same way.",
     "contracts": "rbook/contracts/mission-authoring-contract.md describes the record, the author and the key's last client; rbook/contracts/evidence-ledger-contract.md says what an entry records.",
     "not_changed": "no response serves the four columns and nothing reads them to decide access (constraint c:3, the rule that access changes lock no one out). No old row is filled in. The dormant Python MCP server behaves as before (decision 650)."
   },
   "tests": {
-    "written_first": "46 of the new tests failed on behaviour before the change. The lock tests were written against a helper that did nothing: 6 failed.",
-    "backend_suite": "whole suite as CI runs it, in its own copy of the tree, at 13008807: 3,535 passed, 4 skipped, 12 deselected (the quarantined tests CI also leaves out), exit 0",
-    "integration_suite": "whole suite on PostgreSQL 15 at 13008807: 181 passed, 3 skipped, run while the backend suite was also running",
+    "written_first": "46 of the new tests failed on behaviour before the change. The lock tests were written against a helper that did nothing: 6 failed. The tests of the waiting rules were written before the helper was changed to meet them: 9 of 10 failed.",
+    "backend_suite": "whole suite as CI runs it, in its own copy of the tree, at 76bf142c: 3,546 passed, 4 skipped, 12 deselected (the quarantined tests CI also leaves out), exit 0",
+    "integration_suite": "whole suite on PostgreSQL 15 at 76bf142c: 185 passed, 3 skipped, exit 0, run while the backend suite was also running",
     "what_the_first_whole_runs_found": "four things the narrower runs had missed, all in tests: a hand-written documents table without the new columns; a stand-in with the old signature; a migration test that added a row through the current model at an older revision (learning 351); and sign-in headers shared by the whole run that one test changed for every later one (learning 352). Learning 353 is the rule this left: run both whole suites before the first push of a model or signature change.",
-    "on_postgresql": "the migration up and down; the migration waiting for api_keys while it is in use, without holding missions, then finishing; free tables all locked; none held while one is in use and the transaction still usable after the budget; any other error raised at once; a quoted table name; the models' columns all present; a row keeping its key's id and name after the key's row is deleted.",
+    "on_postgresql": "the migration up and down; the migration waiting for api_keys while it is in use, without holding missions, then finishing; the migration written as a script (alembic upgrade --sql) taking its locks before the first change, in both directions; free tables all locked; none held while one is in use and the transaction still usable after the budget; no subtransaction left open by failed attempts; the holder named in the error when it gives up; any other error raised at once; a quoted table name; the models' columns all present; a row keeping its key's id and name after the key's row is deleted.",
+    "waiting_rules": "against a stand-in connection and a clock that is not real: it tries again every pause until the budget is spent and then raises; it stops as soon as the tables are free; the defaults are 30 seconds and a fifth of a second; only \"somebody holds the lock\" is waited for, and a cancelled statement, a shut-down, a deadlock or an error with no code is raised at once; every attempt gives its savepoint back. On SQLite: both directions of the migration take all five tables before the first change, with the defaults.",
     "frontend": "53 files, 517 unit tests; type-check and lint exit 0; the four Settings browser tests against a production build. The client string beside a key was rendered at a phone's width (390) with a long string in light and in dark, and both pictures were looked at: the string wraps inside its row and the page does not scroll sideways.",
-    "lint_and_scans": "ruff 0.8.0 on the 60 changed Python files, the credential scan, the receipt email scan, the format-only check and the document reference check all exit 0"
+    "lint_and_scans": "ruff 0.8.0 on the changed Python files, the credential scan, the receipt email scan, the format-only check and the document reference check all exit 0"
   },
   "independent_review": {
     "what_it_was": "a separate reviewer with its own copy of the tree, asked to refute the change. It reports: no production path writes one of the four rows without a writer or with the wrong one; none of the five new values is served (780 GETs as a member and as an admin); sign-in is unaffected by an absent, empty, NUL-bearing, line-breaking or 100 KB User-Agent; the API's published description differs from main only by the key list's last_client; code from before the change runs against the new schema.",
@@ -35,7 +36,18 @@
     ],
     "left_as_it_is": "a key that two clients use in strict turn is written on every request (the review measured 20 writes in 20 requests, against 1 for one client): kept, and said in the contract (decision 703). A client name with letters outside ASCII may not read as it was typed, because headers are read as Latin-1; it is stored clean and bounded, which a test holds.",
     "its_own_disclosure": "the reviewer searched another project's checkout on this machine once, read-only, to see what the DeepSearch worker selects. Nothing was changed. The brief it was given did not carry the rule that work in another repository needs the operator's permission (constraint c:10); later briefs do.",
-    "mutations_after_the_fixes": "lock handling: 6 of 6 caught. The lines the review's survivors pointed at: 14 of 14 caught."
+    "mutations_after_the_fixes": "the lines the review's survivors pointed at: 14 of 14 caught. Lock handling: see the second review."
+  },
+  "second_review_of_the_lock_handling": {
+    "what_it_was": "a second reviewer, with its own copy of the tree and its own PostgreSQL 15, asked only to break the migration's lock handling before it ran on production. It reports that it could not make it queue, deadlock or leave anything half done. With the real command line and api_keys held for 40 seconds: exit 1 at 30.45 seconds, still at 059, no columns added, no locks left, about 7,500 reads of each other table meanwhile and none slower than 8.8 ms. With the reader gone after 20 seconds: exit 0, one row at 060, 17 columns. Up and down twice in a row, and 36 of each under 8 busy clients: no deadlock. The 17 columns are added by plain ALTER TABLE ... ADD COLUMN; with 80,000 ledger entries the table files did not change and all five tables were closed for 16 ms.",
+    "found_and_fixed_here": [
+      "each failed attempt left its savepoint open (150 attempts left 150 subtransactions): each attempt now releases it",
+      "alembic upgrade --sql failed on this migration: the lock statement is now written into the script once",
+      "10 of its 20 mutations survived and 2 more could only hang the tests: new tests pin the pause, the budget, the defaults, which error is waited for and the migration's own calls, and the loops in the PostgreSQL tests are bounded. 30 mutations of the helper and the migration, the 12 that survived or hung among them, now all fail a test and none hangs",
+      "a failed deploy did not say what held the tables: the error now names the holding sessions (process, kind, state, how long the transaction has been open, the lock), never query text. It is in the error and not in a log line because Alembic's logging setup switches off loggers that already exist; the whole integration suite showed that when a first version's log line went missing (learning 356)"
+    ],
+    "limits_kept_and_written_down": "because it never queues it has no place in line: steady use with no free moment uses up the budget (the review measured success at the first attempt with 3 clients each making one short transaction every 10 seconds, and failure with 64 clients each busy 11% of the time), and so does anything that holds one of the tables for all 30 seconds, including a transaction that only wrote to a table with a foreign key to these, or a vacuum. Production in the two hours before: traffic in 75 of 120 minutes, at most 22 requests in a minute. A second migration that calls the helper in the same run would wait while the first one's tables are still locked (next step 521). Decision 707.",
+    "not_checked_by_it": "the DeepSearch worker's code (another repository, not opened), production, Railway's behaviour when a start fails, a standby or a pooler"
   },
   "production_before_the_deploy": {
     "read_only": "2027-01-02 00:55 UTC: schema at 059_report_origin; one session not idle, no open transaction older than a second, none idle in a transaction; about 723 missions, 76,433 ledger entries, 751 reports, 1,900 documents and 10 keys by the planner's estimate.",
@@ -54,12 +66,15 @@
     702,
     703,
     704,
-    705
+    705,
+    707
   ],
   "learnings": [
     351,
     352,
     353,
-    354
+    354,
+    355,
+    356
   ]
 }
