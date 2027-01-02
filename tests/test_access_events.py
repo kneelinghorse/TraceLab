@@ -663,6 +663,32 @@ class TestWhatARowHolds:
         assert row.query_length == len("copper prices")
         assert row.query_text is None
 
+    def test_the_length_leaves_out_the_space_around_what_was_asked(self, client, db_session, monkeypatch):
+        """The ask route takes the question as it was sent, so the trimming here is the row's own."""
+        from app.api.v1 import search as search_routes
+        from app.services.corpus_qa import CorpusAnswer
+
+        monkeypatch.setattr(settings, "access_events_store_query", True)
+        monkeypatch.setattr(
+            search_routes,
+            "answer_question",
+            lambda *args, **kwargs: CorpusAnswer(passages=[], citations=[], no_evidence=True),
+        )
+        user = _user(db_session, "agent@example.com")
+        headers, _ = _key(db_session, user)
+        project = _project(db_session, user)
+
+        answered = client.post(
+            f"{API}/search/ask",
+            headers=headers,
+            json={"project_id": str(project.id), "question": "  What moved copper?\n"},
+        )
+
+        assert answered.status_code == 200
+        row = _only(db_session)
+        assert (row.kind, row.query_length, row.query_text) == ("ask", len("What moved copper?"), "What moved copper?")
+        assert (row.project_id, row.result_count) == (project.id, 0)
+
     def test_the_text_is_stored_when_storing_is_switched_on(self, client, db_session, monkeypatch):
         monkeypatch.setattr(settings, "access_events_store_query", True)
         user = _user(db_session, "agent@example.com")
@@ -912,6 +938,19 @@ class TestRowsAreKept180Days:
         now = datetime.utcnow() + timedelta(days=171)
 
         assert prune(db_session, now=now) == 1
+
+    def test_a_row_exactly_as_old_as_the_period_is_kept(self, db_session):
+        now = datetime(2027, 6, 1, 12, 0, 0)
+        on_the_line = AccessEvent(occurred_at=now - timedelta(days=180), kind=OTHER, method="GET", status_code=200)
+        just_past_it = AccessEvent(
+            occurred_at=now - timedelta(days=180, seconds=1), kind=OTHER, method="GET", status_code=200,
+        )
+        db_session.add_all([on_the_line, just_past_it])
+        db_session.commit()
+        kept = on_the_line.id
+
+        assert prune(db_session, now=now) == 1
+        assert [row.id for row in _rows(db_session)] == [kept]
 
     def test_the_regular_background_pass_removes_them(self, db_session):
         from app.services import reconciler_scheduler

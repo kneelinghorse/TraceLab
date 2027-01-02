@@ -300,6 +300,14 @@ class TestCalls:
         assert week["benchmark"]["by_kind"]["ask"] == 30
         assert week["agents"]["by_kind"]["ask"] == 1
 
+    def test_a_service_account_call_with_the_benchmark_label_is_still_the_service_accounts(self, db_session):
+        worker = Agent(role=ROLE_SERVICE, client="python-httpx/0.28.1")
+        _event(db_session, OTHER, MIDWEEK, worker, purpose=BENCHMARK)
+
+        week = _this_week(db_session)
+
+        assert (week["service_account"]["calls"], week["benchmark"]["calls"], week["agents"]["calls"]) == (1, 0, 0)
+
     def test_a_refused_call_with_nobody_on_it_is_an_agents(self, db_session):
         _event(
             db_session, OTHER, MIDWEEK, status_code=401,
@@ -431,6 +439,14 @@ class TestToolCallsPerMissionWait:
 
         assert waits == {"missions": 1, "status_requests": 1, "tool_calls": 1, "tool_calls_per_mission": 1.0}
 
+    def test_a_status_call_that_named_no_mission_is_not_a_wait(self, db_session):
+        _event(db_session, "mission_status", MIDWEEK, tool_call="call-a")
+        _event(db_session, "mission_status", MIDWEEK)
+
+        waits = _this_week(db_session)["mission_waits"]
+
+        assert waits == {"missions": 0, "status_requests": 0, "tool_calls": 0, "tool_calls_per_mission": None}
+
     def test_with_no_wait_there_is_no_figure(self, db_session):
         assert _this_week(db_session)["mission_waits"] == {
             "missions": 0, "status_requests": 0, "tool_calls": 0, "tool_calls_per_mission": None,
@@ -508,6 +524,15 @@ class TestResearchStarts:
         review = _review(db_session, weeks=2)
 
         assert [week["research_starts"]["evidence_sessions"] for week in review["weeks"]] == [1, 0]
+
+    def test_a_session_begun_before_the_weeks_asked_for_is_not_new_in_them(self, db_session, project):
+        """When a session began is read from the whole ledger, not from the weeks in the answer."""
+        _entry(db_session, project, "pricing", WEEK - timedelta(days=2))
+        _entry(db_session, project, "pricing", MIDWEEK)
+        _entry(db_session, project, "long-running", WEEK - timedelta(days=90))
+        _entry(db_session, project, "long-running", MIDWEEK + timedelta(hours=1))
+
+        assert _this_week(db_session)["research_starts"]["evidence_sessions"] == 0
 
     def test_the_same_session_key_in_two_projects_is_two_sessions(self, db_session, project, other_project):
         _entry(db_session, project, "2027-01-05", MIDWEEK)
@@ -589,6 +614,13 @@ class TestRecallBeforeResearch:
         _event(db_session, "ask", MIDWEEK + timedelta(minutes=1), late, project_id=project.id)
 
         assert self._figure(db_session) == {"starts": 3, "preceded_by_recall": 1, "share": round(1 / 3, 4)}
+
+    def test_a_recall_call_at_the_moment_of_the_start_is_not_before_it(self, db_session, project):
+        agent = Agent()
+        _event(db_session, "ledger_search", MIDWEEK, agent, project_id=project.id, result_count=3)
+        _event(db_session, "mission_submit", MIDWEEK, agent, project_id=project.id)
+
+        assert self._figure(db_session) == {"starts": 1, "preceded_by_recall": 0, "share": 0.0}
 
     def test_another_keys_recall_does_not_count(self, db_session, project):
         searcher, submitter = Agent(), Agent()
