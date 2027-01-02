@@ -360,16 +360,27 @@ when the mission is created, and nothing can change them afterwards:
 
 | DB column | Holds |
 | --- | --- |
-| `writer_kind` | `key` (written with an API key), `token` (written with a signed-in token: the web app, or a package set up with one) or `server`. Empty on missions from before 2027-01-01 and on missions made by the dormant Python MCP server. |
+| `writer_kind` | `key` (written with an API key) or `token` (written with a signed-in token: the web app, or a package set up with one). A mission is never the server's own. Empty on missions written before this record was deployed, which includes any the outgoing instance wrote while the new one was starting, and on missions made by the dormant Python MCP server. |
 | `writer_key_id` | The id of the key, for a mission written with one. Not a foreign key: a revoked key's row is deleted and the mission keeps the id. |
 | `writer_key_name` | A copy of the key's name as it was when the mission was written. |
-| `writer_client` | What the request named itself as in its `User-Agent` header, cut to 200 characters, for example `tracelab-mcp/2.2.2 (darwin)`. Empty when the request named nothing. |
+| `writer_client` | What the request named itself as in its `User-Agent` header, with unprintable characters removed and cut to 200 characters, for example `tracelab-mcp/2.2.2 (darwin)`. Empty when the request named nothing. Packages before 2.2.2 do not name themselves, so what they write reads `node`. Headers are read as Latin-1, so a name with letters outside ASCII may not read as it was typed. |
 
 These four are not in `MissionCreate`, `MissionUpdate`, `MissionResponse` or
 either MCP serializer, and the DeepSearch worker does not select them. A body
 that names them is ignored. They record who wrote a mission and are never read
 to decide what a caller may do. Ledger entries, reports and documents carry the
-same four columns, set the same way.
+same four columns, set the same way. On reports and documents `writer_kind` can
+also be `server`: the copy of a mission's result that the server files when the
+mission completes, and the document it makes from that result, are the server's
+own, whichever caller completed the mission.
+
+A key keeps its own note of the client that last used it, in
+`api_keys.last_client`, cleaned and cut the same way. `GET /auth/api-keys`
+serves it as `last_client`, to the key's owner only, and Settings shows it
+beside the last-used time. The last-used time is written at most once a minute.
+A change of client is written at once, together with its time, so the two
+always describe one request; a key that two clients use in turn is therefore
+written on every change. Nothing reads `last_client` to decide access.
 
 `owner_id` and `workspace_id` (added to the `missions` table in Alembic
 migration `030_add_owner_workspace_columns`, Sprint 43 T43.2) are internal

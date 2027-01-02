@@ -11,6 +11,9 @@ These values are for attribution only. Nothing reads them to decide access.
 from __future__ import annotations
 
 import ast
+import re
+import textwrap
+from datetime import datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
@@ -185,6 +188,8 @@ class TestWriter:
             ("tracelab-mcp/3.0.0\r\n(darwin)\x00 claude-code/2.1.0\x7f", "tracelab-mcp/3.0.0(darwin) claude-code/2.1.0"),
             ("x" * (CLIENT_MAX_LENGTH + 50), "x" * CLIENT_MAX_LENGTH),
             ("  " + "y" * CLIENT_MAX_LENGTH + "  ", "y" * CLIENT_MAX_LENGTH),
+            # A space that lands on the cut is not kept as the last character.
+            ("a" * (CLIENT_MAX_LENGTH - 1) + " b", "a" * (CLIENT_MAX_LENGTH - 1)),
         ],
     )
     def test_a_client_string_is_kept_trimmed_printable_and_bounded(self, raw, kept):
@@ -246,6 +251,78 @@ class TestSignIn:
         assert row.last_client == other
         assert row.last_used_at >= first_used
 
+    def test_a_change_of_client_is_written_with_its_own_time(self, client, db_session):
+        """The time and the client are one pair: they describe the same request."""
+        member = _user(db_session, "pair@example.com")
+        headers, row = _key(db_session, member)
+        half_a_minute_ago = datetime.utcnow() - timedelta(seconds=30)
+        row.last_used_at, row.last_client = half_a_minute_ago, "node"
+        db_session.commit()
+
+        assert client.get(f"{API}/auth/me", headers=headers).status_code == 200
+
+        row = _fresh(db_session, APIKey, row.id)
+        assert row.last_client == PACKAGE
+        assert row.last_used_at - half_a_minute_ago > timedelta(seconds=25)
+
+    def test_the_same_client_after_a_minute_moves_the_time(self, client, db_session):
+        member = _user(db_session, "a-minute-on@example.com")
+        headers, row = _key(db_session, member)
+        two_minutes_ago = datetime.utcnow() - timedelta(minutes=2)
+        row.last_used_at, row.last_client = two_minutes_ago, PACKAGE
+        db_session.commit()
+
+        assert client.get(f"{API}/auth/me", headers=headers).status_code == 200
+
+        row = _fresh(db_session, APIKey, row.id)
+        assert row.last_client == PACKAGE
+        assert row.last_used_at - two_minutes_ago > timedelta(seconds=110)
+
+    def test_a_long_client_with_a_tab_in_it_is_stored_clean_and_cut(self, client, db_session, rbac_on):
+        """What the request sends is cleaned before it reaches the key or a row: a column holds 200."""
+        member = _user(db_session, "long-client@example.com")
+        headers, row = _key(db_session, member, client_name="tracelab-mcp/9.9.9\t(darwin) " + "x" * 300)
+        kept = ("tracelab-mcp/9.9.9(darwin) " + "x" * 300)[:CLIENT_MAX_LENGTH]
+
+        created = client.post(f"{API}/missions", json=_mission_payload(_project(db_session, member)), headers=headers)
+
+        assert created.status_code == 201, created.text
+        assert _fresh(db_session, APIKey, row.id).last_client == kept
+        assert _fresh(db_session, Mission, created.json()["id"]).writer_client == kept
+
+    def test_a_client_name_outside_ascii_does_no_harm(self, client, db_session, rbac_on):
+        """Headers are read as Latin-1, so such a name may not read as it was typed. It is still clean and bounded."""
+        member = _user(db_session, "accented@example.com")
+        headers, row = _key(db_session, member, client_name=None)
+        sent = {**headers, "User-Agent": "agent-\u00e9-\u540d\u524d/1.0".encode()}
+
+        created = client.post(f"{API}/missions", json=_mission_payload(_project(db_session, member)), headers=sent)
+
+        assert created.status_code == 201, created.text
+        stored = _fresh(db_session, APIKey, row.id).last_client
+        assert stored.startswith("agent-") and stored.endswith("/1.0")
+        assert stored.isprintable() and len(stored) <= CLIENT_MAX_LENGTH
+        assert _fresh(db_session, Mission, created.json()["id"]).writer_client == stored
+
+    def test_the_sse_sign_in_carries_the_client_too(self, db_session):
+        """A token in the query string, as the browser's event stream sends it."""
+        import asyncio
+
+        from starlette.requests import Request
+
+        from app.core.security import require_authenticated_user_sse
+
+        member = _user(db_session, "stream@example.com")
+        request = Request({"type": "http", "headers": [(b"user-agent", BROWSER.encode())], "query_string": b""})
+
+        principal = asyncio.run(
+            require_authenticated_user_sse(
+                credentials=None, x_api_key=None, token=create_access_token(subject=str(member.id)), request=request,
+            )
+        )
+
+        assert (principal.user_id, principal.api_key_id, principal.client) == (member.id, None, BROWSER)
+
     def test_the_same_client_within_a_minute_writes_nothing(self, client, db_session):
         member = _user(db_session, "steady-client@example.com")
         headers, row = _key(db_session, member)
@@ -268,6 +345,23 @@ class TestSignIn:
         [entry] = listed.json()["keys"]
         assert entry["id"] == str(row.id)
         assert entry["last_client"] == PACKAGE
+
+    def test_the_key_list_is_the_callers_own(self, client, db_session):
+        """Another person's key, and the client that used it, are not in the list."""
+        owner = _user(db_session, "key-owner@example.com")
+        other = _user(db_session, "someone-else@example.com")
+        owner_headers, owner_key = _key(db_session, owner, name="The owner's key")
+        _, other_key = _key(db_session, other, name="Someone else's key", client_name="a-client-nobody-else-sees/1.0")
+        other_key.last_client = "a-client-nobody-else-sees/1.0"
+        db_session.commit()
+        assert client.get(f"{API}/auth/me", headers=owner_headers).status_code == 200
+
+        listed = client.get(f"{API}/auth/api-keys", headers=_token(owner))
+
+        assert listed.status_code == 200, listed.text
+        assert [entry["id"] for entry in listed.json()["keys"]] == [str(owner_key.id)]
+        assert "nobody-else-sees" not in listed.text
+        assert "Someone else" not in listed.text
 
     def test_a_key_never_used_lists_no_client(self, client, db_session):
         member = _user(db_session, "unused-key@example.com")
@@ -437,6 +531,18 @@ class TestMissionAuthor:
         assert created.status_code == 201, created.text
         mission = db_session.query(Mission).filter(Mission.mission_id == payload["mission_id"]).one()
         assert mission.created_by == "submitter"
+
+    def test_spaces_around_the_display_name_are_not_kept(self, client, db_session, rbac_on):
+        member = _user(db_session, "spaced@example.com")
+        member.display_name = "  Spaced Name  "
+        db_session.commit()
+
+        created = client.post(
+            f"{API}/missions", json=_mission_payload(_project(db_session, member)), headers=_token(member)
+        )
+
+        assert created.status_code == 201, created.text
+        assert created.json()["created_by"] == "Spaced Name"
 
     def test_a_display_name_longer_than_the_column_is_cut_to_fit(self, client, db_session, rbac_on):
         member = _user(db_session, "long@example.com")
@@ -863,7 +969,11 @@ class TestDocuments:
         assert document.name == "Renamed"
         assert _writer(document) == ("key", key.id, KEY_NAME, PACKAGE)
 
-    @pytest.mark.parametrize("with_report", [True, False], ids=["from its report", "from its result text"])
+    @pytest.mark.parametrize(
+        "with_report",
+        [True, False, "missing"],
+        ids=["from its report", "from its result text", "from its result text when its report is gone"],
+    )
     def test_a_document_promoted_from_a_mission_names_its_caller(
         self, client, db_session, project, monkeypatch, with_report
     ):
@@ -875,7 +985,9 @@ class TestDocuments:
         )
         headers, key = _key(db_session, _seed_user(db_session))
         run = home_mission(db_session, "completed", project_id=project.id, result_markdown="# Result\n\nThe text.\n")
-        if with_report:
+        if with_report == "missing":
+            run.result_report_id = uuid4()
+        elif with_report:
             report = Report(
                 title="Research", content="# Shell\n", origin="mission", report_type="markdown",
                 status="draft", project_id=project.id,
@@ -946,38 +1058,153 @@ WRITTEN_MODELS = {
 
 
 def _model_names(tree: ast.Module) -> dict[str, str]:
-    """The names a file uses for the four models: local name -> model."""
+    """The names a file uses for the four models: local name -> model.
+
+    A name comes from an import out of the models package, written in full or relative to
+    the file, under its own name or another, or from a plain `other = Model`.
+    """
     names: dict[str, str] = {}
     for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("app.models"):
+        if isinstance(node, ast.ImportFrom) and (node.level > 0 or (node.module or "").startswith("app.models")):
             for alias in node.names:
                 if alias.name in WRITTEN_MODELS:
                     names[alias.asname or alias.name] = alias.name
+    own = {node.name for node in tree.body if isinstance(node, ast.ClassDef) and node.name in WRITTEN_MODELS}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Name):
+            model = names.get(node.value.id) or (node.value.id if node.value.id in own else None)
+            if model:
+                for target in node.targets:
+                    if isinstance(target, ast.Name):
+                        names[target.id] = model
     return names
+
+
+def _names_a_writer(call: ast.Call) -> bool:
+    """Whether a construction spreads `written_by(<something>)` into the row.
+
+    `written_by(None)` written out does not count. A row whose writer is not known takes
+    that from its caller, so the choice is made where the call is, in sight.
+    """
+    for keyword in call.keywords:
+        value = keyword.value
+        if keyword.arg is None and isinstance(value, ast.Call) and isinstance(value.func, ast.Name):
+            if value.func.id != "written_by" or len(value.args) != 1 or value.keywords:
+                continue
+            if isinstance(value.args[0], ast.Constant) and value.args[0].value is None:
+                continue
+            return True
+    return False
+
+
+def _built_model(call: ast.Call, names: dict[str, str], own: set[str], inside: str | None) -> str | None:
+    """The model a call builds, if it builds one of the four: by name, as `module.Model(...)`, or as `cls(...)`."""
+    func = call.func
+    if isinstance(func, ast.Name):
+        if func.id == "cls":
+            return inside
+        return names.get(func.id) or (func.id if func.id in own else None)
+    if isinstance(func, ast.Attribute) and func.attr in WRITTEN_MODELS:
+        return func.attr
+    return None
+
+
+def _constructions_in(source: str, path: str) -> list[tuple[str, int, str, bool]]:
+    tree = ast.parse(source)
+    names = _model_names(tree)
+    own = {node.name for node in tree.body if isinstance(node, ast.ClassDef) and node.name in WRITTEN_MODELS}
+    # A model's own class methods build it as `cls(...)`.
+    inside: dict[ast.Call, str] = {}
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef) and node.name in WRITTEN_MODELS:
+            for call in ast.walk(node):
+                if isinstance(call, ast.Call):
+                    inside[call] = node.name
+    found = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        model = _built_model(node, names, own, inside.get(node))
+        if model is None:
+            continue
+        found.append((path, node.lineno, model, _names_a_writer(node)))
+    return found
 
 
 def _constructions() -> list[tuple[str, int, str, bool]]:
     """Every place in the app that builds one of the four rows: file, line, model, and whether it names a writer."""
     found = []
     for path in sorted(APP.rglob("*.py")):
-        tree = ast.parse(path.read_text())
-        names = _model_names(tree)
-        own = {node.name for node in tree.body if isinstance(node, ast.ClassDef) and node.name in WRITTEN_MODELS}
-        for node in ast.walk(tree):
-            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)):
-                continue
-            model = names.get(node.func.id) or (node.func.id if node.func.id in own else None)
-            if model is None:
-                continue
-            names_a_writer = any(
-                keyword.arg is None
-                and isinstance(keyword.value, ast.Call)
-                and isinstance(keyword.value.func, ast.Name)
-                and keyword.value.func.id == "written_by"
-                for keyword in node.keywords
-            )
-            found.append((str(path.relative_to(APP.parent)), node.lineno, model, names_a_writer))
+        found.extend(_constructions_in(path.read_text(), str(path.relative_to(APP.parent))))
     return found
+
+
+class TestTheWriterIsHandedOn:
+    """Three functions only pass the writer along. Nothing in the app calls them today, so they are called here."""
+
+    WRITER = Writer(KEY, key_id=uuid4(), key_name="A handed-on key", client=PACKAGE)
+
+    def _payload(self, project):
+        from app.schemas.mission import MissionCreate
+
+        return MissionCreate(**_mission_payload(project))
+
+    def test_by_the_mission_repository(self, db_session, project):
+        from app.adapters.repositories.sqlalchemy_mission_repo import SQLAlchemyMissionRepository
+
+        mission = SQLAlchemyMissionRepository().create_mission(
+            db_session, self._payload(project), writer=self.WRITER, author="An author"
+        )
+
+        assert _writer(_fresh(db_session, Mission, mission.id)) == ("key", self.WRITER.key_id, "A handed-on key", PACKAGE)
+        assert mission.created_by == "An author"
+
+    def test_by_the_protocol_service(self, db_session, project):
+        from app.services.mission_protocol_service import MissionProtocolService
+
+        mission = MissionProtocolService().create_mission(
+            db_session, self._payload(project), writer=self.WRITER, author="An author"
+        )
+
+        assert _writer(_fresh(db_session, Mission, mission.id)) == ("key", self.WRITER.key_id, "A handed-on key", PACKAGE)
+        assert mission.created_by == "An author"
+
+    def test_by_the_promotion_shortcut(self, db_session, project, monkeypatch):
+        import app.services.report_promotion as report_promotion
+
+        monkeypatch.setattr(
+            report_promotion, "_service",
+            report_promotion.ReportPromotionService(ingestion_service=_Ingestion(), status_recorder=_Recorder()),
+        )
+        run = home_mission(db_session, "completed", project_id=project.id, result_markdown="# Result\n\nThe text.\n")
+        report = Report(
+            title="Research", content="# Shell\n", origin="mission", report_type="markdown",
+            status="draft", project_id=project.id,
+        )
+        db_session.add(report)
+        db_session.commit()
+
+        document = report_promotion.promote_mission_report(db_session, run, report, writer=self.WRITER)
+
+        assert _writer(_fresh(db_session, Document, document.id)) == (
+            "key", self.WRITER.key_id, "A handed-on key", PACKAGE,
+        )
+
+
+class TestTheModelsOwnConstructor:
+    PROTOCOL = {"mission_id": "WHO-proto", "title": "t", "objective": "o", "success_criteria": ["c"]}
+
+    def test_it_records_the_writer_it_is_given(self):
+        writer = Writer(KEY, key_id=uuid4(), key_name="a key", client=PACKAGE)
+        mission = Mission.from_mission_protocol(self.PROTOCOL, writer=writer)
+        assert _writer(mission) == ("key", writer.key_id, "a key", PACKAGE)
+
+    def test_it_cannot_be_called_without_saying_who_wrote_the_row(self):
+        with pytest.raises(TypeError, match="writer"):
+            Mission.from_mission_protocol(self.PROTOCOL)
+
+    def test_an_unknown_writer_leaves_the_record_empty(self):
+        assert _writer(Mission.from_mission_protocol(self.PROTOCOL, writer=None)) == (None, None, None, None)
 
 
 class TestEveryPlaceARowIsMade:
@@ -986,7 +1213,68 @@ class TestEveryPlaceARowIsMade:
         by_model: dict[str, int] = {}
         for _, _, model, _ in _constructions():
             by_model[model] = by_model.get(model, 0) + 1
-        assert by_model == {"Mission": 1, "LedgerEntry": 2, "Report": 5, "Document": 5}
+        assert by_model == {"Mission": 2, "LedgerEntry": 2, "Report": 5, "Document": 5}
+
+    def test_the_sweep_sees_every_way_of_writing_a_construction(self):
+        """By name, under another name, through a module, from a relative import, and from the model's own class method."""
+        source = textwrap.dedent(
+            """
+            from app.core.attribution import written_by
+            from app import models
+            from app.models.document import Document as Doc
+            from app.models.report import Report
+            from ..models.evidence_ledger import LedgerEntry as Entry
+
+            class Mission:
+                @classmethod
+                def from_somewhere(cls, title):
+                    return cls(title=title)
+
+                @classmethod
+                def with_its_writer(cls, title, writer):
+                    return cls(title=title, **written_by(writer))
+
+            def build(writer):
+                Report(title="a")
+                Doc(name="b", **written_by(writer))
+                models.LedgerEntry(claim="c")
+                models.evidence_ledger.LedgerEntry(claim="d", **written_by(writer))
+                Entry(claim="e")
+                row = Report
+                row(title="f", **written_by(SERVER_WRITER))
+                Doc(name="g", **written_by(None))
+                Doc(name="h", **other(writer))
+                Unrelated(title="i")
+            """
+        )
+        assert sorted((model, named) for _, _, model, named in _constructions_in(source, "example.py")) == [
+            ("Document", False),  # written_by(None), written out
+            ("Document", False),  # some other function's values
+            ("Document", True),
+            ("LedgerEntry", False),  # through the module
+            ("LedgerEntry", False),  # from a relative import, under another name
+            ("LedgerEntry", True),
+            ("Mission", False),  # cls(...) in a class method
+            ("Mission", True),
+            ("Report", False),
+            ("Report", True),  # through a second name for the model
+        ]
+
+    def test_no_row_is_added_around_the_models(self):
+        """An insert that names the table, or a bulk insert, would build a row the sweep cannot see."""
+        in_sql = re.compile(r"INSERT\s+INTO\s+(?:missions|ledger_entries|reports|documents)\b", re.IGNORECASE)
+        in_python = re.compile(
+            r"\binsert\(\s*(?:Mission|LedgerEntry|Report|Document)\b"
+            r"|\b(?:Mission|LedgerEntry|Report|Document)\.__table__\.insert\b"
+            r"|\bbulk_insert_mappings\b|\bbulk_save_objects\b"
+        )
+        found = sorted(
+            f"{path.relative_to(APP.parent)}:{number}"
+            for path in APP.rglob("*.py")
+            for number, line in enumerate(path.read_text().splitlines(), start=1)
+            if in_sql.search(line) or in_python.search(line)
+        )
+        assert found == []
 
     def test_every_new_row_is_built_with_its_writer(self):
         """A new place that builds one of these rows has to say who wrote it, or say that nobody knows."""

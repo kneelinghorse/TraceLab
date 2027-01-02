@@ -7,6 +7,8 @@ other models.
 
 from __future__ import annotations
 
+import os
+import sys
 import uuid
 from datetime import datetime
 
@@ -16,14 +18,11 @@ import pytest
 pytestmark = pytest.mark.usefixtures()
 
 # Import Mission directly without triggering database creation
-import os
-import sys
-
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 # Avoid importing from app.models (which triggers Base creation)
 # Instead import just the mission module directly
-from app.models.mission import MISSION_STATUSES, Mission
+from app.models.mission import MISSION_STATUSES, Mission  # noqa: E402 - after the path is set above
 
 
 class TestMissionStatuses:
@@ -202,7 +201,7 @@ class TestMissionMethods:
             "success_criteria": ["Criterion"],
         }
 
-        mission = Mission.from_mission_protocol(protocol)
+        mission = Mission.from_mission_protocol(protocol, writer=None)
 
         assert mission.mission_id == "FROM-PROTO-1"
         assert mission.title == "From Protocol"
@@ -234,6 +233,7 @@ class TestMissionMethods:
             protocol,
             project_id=project_id,
             created_by="import-agent",
+            writer=None,
         )
 
         assert mission.mission_id == "FROM-PROTO-2"
@@ -510,7 +510,7 @@ class TestMissionAuthoringFields:
             **self._full_authoring_kwargs(),
         }
 
-        mission = Mission.from_mission_protocol(protocol)
+        mission = Mission.from_mission_protocol(protocol, writer=None)
 
         for field, value in self._full_authoring_kwargs().items():
             assert getattr(mission, field) == value, f"mismatch on {field}"
