@@ -13,7 +13,7 @@ from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import create_engine, inspect, select, text, update
+from sqlalchemy import create_engine, insert, inspect, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
@@ -154,9 +154,10 @@ def test_migration_preserves_legacy_history_and_enforces_both_identity_keys(alem
     engine = create_engine(migration_db_url)
     factory = sessionmaker(bind=engine)
     mission_id, legacy_id = uuid4(), uuid4()
-    with factory.begin() as db:
-        db.add(Mission(id=mission_id,mission_id='MIGRATION-LOG',title='History',objective='Retain legacy',success_criteria=['preserved']))
     with engine.begin() as conn:
+        # The insert names these columns and the ones with defaults, and no others. The model
+        # also maps columns that later migrations add, which the schema does not have yet here.
+        conn.execute(insert(Mission.__table__).values(id=mission_id,mission_id='MIGRATION-LOG',title='History',objective='Retain legacy',success_criteria=['preserved']))
         conn.execute(text("INSERT INTO mission_logs (id,mission_id,level,message,logged_at,created_at) VALUES (:id,:mission,'INFO','legacy',now(),now())"),{'id':legacy_id,'mission':mission_id})
     command.upgrade(alembic_cfg,'head')
     with factory.begin() as db:
