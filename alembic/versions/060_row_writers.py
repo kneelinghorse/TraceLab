@@ -3,6 +3,7 @@
 import sqlalchemy as sa
 
 from alembic import op
+from app.core.migration_locks import lock_tables_together
 from app.models.types import GUID
 
 revision = "060_row_writers"
@@ -26,10 +27,9 @@ def _writer_columns() -> list[sa.Column]:
 
 
 def upgrade() -> None:
-    if op.get_bind().dialect.name == "postgresql":
-        # Adding a nullable column is quick, but it waits for the table. Give up after a
-        # few seconds rather than hold every other query on these tables behind the wait.
-        op.execute("SET LOCAL lock_timeout = '5s'")
+    # Adding a nullable column is quick once the table is free. All five tables are taken
+    # in one step, so nothing is held, and no other query made to wait, until all are free.
+    lock_tables_together(op.get_bind(), (*WRITTEN_TABLES, "api_keys"))
     for table in WRITTEN_TABLES:
         with op.batch_alter_table(table) as batch:
             for column in _writer_columns():
@@ -39,6 +39,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    lock_tables_together(op.get_bind(), (*WRITTEN_TABLES, "api_keys"))
     with op.batch_alter_table("api_keys") as batch:
         batch.drop_column("last_client")
     for table in reversed(WRITTEN_TABLES):

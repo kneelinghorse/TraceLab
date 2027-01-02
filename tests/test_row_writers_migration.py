@@ -89,3 +89,17 @@ def test_its_columns_are_the_models_columns():
             for name in names:
                 model_type = Base.metadata.tables[table].c[name].type
                 assert str(migrated[name]["type"]) == str(model_type.compile(dialect=conn.dialect)), (table, name)
+
+
+def test_the_migrations_table_locks_are_left_to_postgresql():
+    """SQLite has no table locks to take; the tables need not even exist."""
+    from sqlalchemy import event
+
+    from app.core.migration_locks import lock_tables_together
+
+    engine = create_engine("sqlite://")
+    statements = []
+    event.listen(engine, "before_cursor_execute", lambda *args: statements.append(args[2]))
+    with engine.connect() as conn:
+        lock_tables_together(conn, ("no_such_table",))
+    assert statements == []
