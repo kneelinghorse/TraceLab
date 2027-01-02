@@ -92,6 +92,24 @@ describe('the host agent\'s name', () => {
     );
   });
 
+  it('leaves one dash where several would meet, and none at either end', () => {
+    // A name that already has dashes beside the characters that are replaced.
+    expect(hostAgentToken({ name: 'Visual Studio Code - Insiders', version: '1.96 -- nightly' })).toBe(
+      'Visual-Studio-Code-Insiders/1.96-nightly'
+    );
+    expect(hostAgentToken({ name: '@scope/agent', version: ' 1.0' })).toBe('scope-agent/1.0');
+    expect(hostAgentToken({ name: 'agent (beta)', version: '2.0 ' })).toBe('agent-beta/2.0');
+  });
+
+  it('is cleaned before it is cut, so what cannot be sent does not use up the length', () => {
+    expect(hostAgentToken({ name: `${'!'.repeat(50)}agent`, version: `${' '.repeat(30)}7.1` })).toBe('agent/7.1');
+  });
+
+  it('keeps only unaccented Latin letters', () => {
+    expect(hostAgentToken({ name: 'Ünïcödé', version: '1.0' })).toBe('n-c-d/1.0');
+    expect(hostAgentToken({ name: '代理', version: '1.0' })).toBeNull();
+  });
+
   it('cannot carry a line break, a slash or a header of its own into the request', () => {
     const token = hostAgentToken({ name: 'evil\r\nX-API-Key: stolen', version: '1/../2\n' });
     expect(token).toBe('evil-X-API-Key-stolen/1-..-2');
@@ -119,7 +137,8 @@ describe('the host agent\'s name', () => {
     }
   });
 
-  it('never makes the whole string longer than the server keeps', () => {
+  it('never makes the whole string longer than the API keeps', () => {
+    // The API stores 200 characters of the header (CLIENT_MAX_LENGTH in app/core/attribution.py).
     const longest = buildClientString('3.0.0-rc.1', 'darwin', { name: 'n'.repeat(200), version: '9'.repeat(200) });
     expect(longest.length).toBeLessThanOrEqual(200);
   });

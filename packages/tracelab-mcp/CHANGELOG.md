@@ -27,10 +27,12 @@
 - Every API request now also names the agent that is calling. Once the agent
   has connected, the `User-Agent` is
   `tracelab-mcp/<version> (<platform>) <agent>/<agent version>`, from the name
-  and version the agent gave in the MCP handshake. Only letters, digits, dots,
-  dashes and underscores are kept (and `+` in the version), anything else
-  becomes a dash, the name is cut to 40 characters and the version to 24, and
-  a name with no letter or digit left is not sent.
+  and version the agent gave in the MCP handshake. Only the letters A to Z in
+  either case, digits, dots, dashes and underscores are kept (and `+` in the
+  version), anything else becomes a dash, dashes that meet become one, the
+  name is cut to 40 characters and the version to 24, and a name with no
+  letter or digit left is not sent. The package adds nothing about the
+  machine; the agent's name is whatever the agent calls itself.
 - Every request made for a tool call carries `X-TraceLab-Tool-Call`, a random
   id that is the same on all of that call's requests and new for the next
   call, so the API can count a tool call once however many requests it takes.

@@ -793,8 +793,6 @@ const LEGACY_TO_CLUSTER: Record<string, { tool: string; action: string }> = {
   preview_mission_contract: { tool: 'tracelab_mission_execution', action: 'preview' },
 };
 export { LEGACY_TO_CLUSTER };
-// Exported so the tests can name the host agent the way the handshake does.
-export { noteHostAgent };
 
 
 // Input validation schemas
@@ -2845,7 +2843,10 @@ async function resolveAuthConfig(
  * Everything the call asks of the API carries one id (see tool-call.ts), so the API can
  * count the call once however many requests it takes.
  */
-export function callTool(name: string, args: unknown) {
+export function callTool(
+  name: string,
+  args: unknown
+): Promise<{ content: { type: string; text: string }[]; isError?: boolean }> {
   return asToolCall(async () => {
     try {
       // T41.7 + LEDGER-1: 8 cluster tools. Each cluster dispatches by `action`

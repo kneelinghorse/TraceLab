@@ -7,7 +7,7 @@
  * `User-Agent`.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CLIENT_STRING } from './client-string.js';
+import { CLIENT_STRING, noteHostAgent } from './client-string.js';
 
 const ID = '00000000-0000-4000-8000-000000000001';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -117,6 +117,22 @@ describe('one id per tool call', () => {
     });
     const result = await (await tools()).callTool('tracelab_document', readContent);
     expect(result.isError).toBe(true);
+    // The answer is worded as it was before the call was given an id.
+    expect(result.content[0].text).toBe(
+      'API Error (404): API request failed: 404 \nDetails: {"detail":"Document not found"}'
+    );
+    expect(ids()[0]).toMatch(UUID);
+  });
+
+  it('is on the request of a tool call whose request never gets an answer', async () => {
+    mockFetch.mockImplementation(async (url: string, init: RequestInit) => {
+      sent.push({ path: new URL(url).pathname, headers: { ...(init.headers as Record<string, string>) } });
+      throw new TypeError('fetch failed');
+    });
+    const result = await (await tools()).callTool('tracelab_document', readContent);
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toBe('Error: fetch failed');
+    expect(ids()).toHaveLength(1);
     expect(ids()[0]).toMatch(UUID);
   });
 
@@ -161,7 +177,7 @@ describe('one id per tool call', () => {
 describe('the host agent on requests', () => {
   it('is named after the package once the handshake has supplied it', async () => {
     api();
-    const { callTool, noteHostAgent } = await tools();
+    const { callTool } = await tools();
     noteHostAgent({ name: 'claude-code', version: '2.1.0' });
     try {
       await callTool('tracelab_document', readContent);
@@ -176,7 +192,7 @@ describe('the host agent on requests', () => {
 
   it('is left out until then', async () => {
     api();
-    const { callTool, noteHostAgent } = await tools();
+    const { callTool } = await tools();
     noteHostAgent(undefined);
     await callTool('tracelab_document', readContent);
     expect(sent.map((request) => request.headers['User-Agent'])).toEqual([CLIENT_STRING, CLIENT_STRING]);
@@ -184,7 +200,7 @@ describe('the host agent on requests', () => {
 
   it('is replaced, not added to, when it is supplied again', async () => {
     api();
-    const { callTool, noteHostAgent } = await tools();
+    const { callTool } = await tools();
     noteHostAgent({ name: 'claude-code', version: '2.1.0' });
     noteHostAgent({ name: 'codex', version: '0.9' });
     try {
@@ -195,9 +211,32 @@ describe('the host agent on requests', () => {
     }
   });
 
+  it('is worked out once for the same handshake, however many calls follow', async () => {
+    api();
+    const { callTool } = await tools();
+    let reads = 0;
+    const host = {
+      get name() {
+        reads += 1;
+        return 'claude-code';
+      },
+      version: '2.1.0',
+    };
+    noteHostAgent(host);
+    noteHostAgent(host);
+    noteHostAgent(host);
+    try {
+      await callTool('tracelab_document', readContent);
+      expect(sent[0].headers['User-Agent']).toBe(`${CLIENT_STRING} claude-code/2.1.0`);
+      expect(reads).toBe(1);
+    } finally {
+      noteHostAgent(undefined);
+    }
+  });
+
   it('is on an upload too', async () => {
     api();
-    const { callTool, noteHostAgent } = await tools();
+    const { callTool } = await tools();
     noteHostAgent({ name: 'claude-code', version: '2.1.0' });
     try {
       await callTool('tracelab_document', {

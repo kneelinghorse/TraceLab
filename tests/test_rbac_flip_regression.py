@@ -242,14 +242,24 @@ class TestServiceCarveOutBoundary:
             "lost the Bearer-JWT credential path"
         )
         assert "this.credential['X-API-Key'] = config.apiKey" in src, "lost the API-key path"
-        # 2. the one helper that builds a request's headers puts the credential in them
+        # 2. the one helper that builds a request's headers puts the credential in them:
+        #    as a statement of its own (not under a condition), and nothing takes it out again
         builder = src.split("private headersFor(", 1)[1].split("\n  }\n", 1)[0]
-        assert "Object.assign(headers, this.credential);" in builder, (
-            "headersFor() no longer adds the credential"
+        assert "\n    Object.assign(headers, this.credential);\n" in builder, (
+            "headersFor() no longer adds the credential to every request"
         )
-        # 3. both fetch() sites, request() and uploadDocument, take their headers from it
+        assert "delete " not in builder, "headersFor() removes a header it has built"
+        assert builder.rstrip().endswith("return headers;"), "headersFor() no longer returns what it built"
+        # 3. both fetch() sites, request() and uploadDocument, take their headers from it,
+        #    nothing replaces them afterwards, and fetch is not reached under another name
         assert src.count("headers: this.headersFor(") == 2, (
             "a request path no longer takes its headers from headersFor()"
+        )
+        assert "options.headers" not in src and ".headers =" not in src, (
+            "a request path replaces the headers headersFor() built"
+        )
+        assert "= fetch" not in src and "globalThis.fetch" not in src, (
+            "fetch is reached under another name, which the count below would not see"
         )
         # 4. no NEW unguarded request path: exactly the two known fetch() sites
         #    (request() + uploadDocument). A third fetch must be confirmed to

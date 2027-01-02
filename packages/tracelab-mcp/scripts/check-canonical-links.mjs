@@ -16,10 +16,10 @@ const web = 'https://tracelab.aquex.ai';
 // Requests are compared with this exact string, so nothing else, such as a machine name, can ride in it.
 const packageVersion = JSON.parse(readFileSync(path.join(path.dirname(entrypoint), '..', 'package.json'), 'utf8')).version;
 // This check's own MCP client is the host agent. Its name is written awkwardly on purpose: what
-// reaches the API is the cleaned form, so a host cannot put a space, a bracket or a header of its
-// own into the request.
-const hostAgent = { name: 'Canonical link (contract)', version: '1.0.0 beta' };
-const clientString = `tracelab-mcp/${packageVersion} (${process.platform}) Canonical-link-contract/1.0.0-beta`;
+// reaches the API is the cleaned form, so a host cannot put a space, a bracket, a line break or
+// a header of its own into the request.
+const hostAgent = { name: 'Canonical link (contract)\r\nX-Injected: 1', version: '1.0.0 beta' };
+const clientString = `tracelab-mcp/${packageVersion} (${process.platform}) Canonical-link-contract-X-Injected-1/1.0.0-beta`;
 const toolCallId = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const toolCallsSeen = new Set();
 const ids = Object.fromEntries(['project', 'document', 'mission', 'report', 'collection', 'evidence', 'chunk', 'note'].map((kind, i) => [kind, `00000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`]));
@@ -116,7 +116,7 @@ const server = http.createServer(async (request, response) => {
   const requestUrl = new URL(request.url, 'http://localhost');
   const pathname = requestUrl.pathname.replace(/^\/api\/v1/, '');
   const key = request.method + ' ' + pathname;
-  calls.push({ key, userAgent: request.headers['user-agent'], toolCall: request.headers['x-tracelab-tool-call'], query: requestUrl.search.slice(1), authenticated: request.headers['x-api-key'] === 'tl_contract_test', body: request.headers['content-type']?.includes('application/json') ? JSON.parse(Buffer.concat(chunks).toString() || 'null') : null });
+  calls.push({ key, userAgent: request.headers['user-agent'], toolCall: request.headers['x-tracelab-tool-call'], injected: request.headers['x-injected'] !== undefined, query: requestUrl.search.slice(1), authenticated: request.headers['x-api-key'] === 'tl_contract_test', body: request.headers['content-type']?.includes('application/json') ? JSON.parse(Buffer.concat(chunks).toString() || 'null') : null });
   if (!routes.has(key)) { response.writeHead(405); response.end('Unexpected HTTP verb or route'); return; }
   const payload = routes.get(key);
   if (typeof payload === 'function') {
@@ -305,6 +305,14 @@ try {
   await check('search', { action: 'ask', project_id: ids.project, question: 'What does the research say?', max_tokens: 600 }, ['POST /search/ask'], { 'citations.0.url': `${web}${askHref}`, project_url: url('project') }, value => { assert.deepEqual(calls.at(-1).body, { project_id: ids.project, question: 'What does the research say?', max_tokens: 600 }); assert.equal(value.answer, markdown); assert.equal(value.citations[0].href, askHref); assert.equal(value.no_evidence, false); }, ['']);
   assert.ok(calls.some(call => call.key === 'POST /documents/upload'), 'The upload, which builds its own headers, was exercised');
   assert.ok(checks.some(row => row.http.length > 1), 'A tool call that makes more than one request was exercised');
+  assert.ok(calls.every(call => !call.injected), 'No request carried a header the host agent tried to add through its name');
+  // Tool calls that run at the same time keep their own ids: three calls of two requests each.
+  const together = calls.length;
+  await Promise.all([1, 2, 3].map(() => client.callTool({ name: 'tracelab_document', arguments: { action: 'get_content', document_id: ids.document } })));
+  const perCall = new Map();
+  for (const call of calls.slice(together)) perCall.set(call.toolCall, (perCall.get(call.toolCall) ?? 0) + 1);
+  assert.deepEqual([...perCall.values()], [2, 2, 2], 'Three tool calls at once: three ids, two requests under each');
+  for (const id of perCall.keys()) { assert.match(String(id), toolCallId); assert.ok(!toolCallsSeen.has(id), 'A tool call at once reused an earlier id'); toolCallsSeen.add(id); }
   console.log(JSON.stringify({ clientString, toolCalls: toolCallsSeen.size, passed: checks.length, generatedLinks: checks.reduce((sum, row) => sum + row.links, 0), httpRequests: calls.length, checks }, null, 2));
 } finally {
   await client.close();
