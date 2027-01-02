@@ -1,0 +1,65 @@
+{
+  "mission": "S69-WHO",
+  "date": "2027-01-01",
+  "baseline": "main at 2a170bf0",
+  "scope": "new missions, ledger entries, reports and documents record how they were written; a mission with no author gets the caller's display name; a key shows the client that last used it. API, database, contracts and the Settings page. The package's part (the calling agent's name and one id per tool call) is on pull request 451 and is not in this change.",
+  "approved_by": "Derek, 2027-01-01 (decision 661, Sprint 69). The build's own choices are decisions 699 and 701 to 705; decision 700 is the package part's.",
+  "what_changed": {
+    "the_record": "four nullable columns on missions, ledger_entries, reports and documents: writer_kind (key, token or server), writer_key_id, writer_key_name and writer_client. Set once by the server when the row is made. No constraint and no foreign key: a revoked key's row is deleted and the row it wrote keeps the id and the copy of the name. Empty means not known: rows from before the deploy, and rows made by the dormant Python MCP server.",
+    "who_is_the_server": "only the copy of a mission's result that the server files when the mission completes, and the document it makes from it. A mission or a ledger entry is never the server's own.",
+    "the_client": "the request's User-Agent with unprintable characters removed, trimmed and cut to 200 characters. Read by all three sign-in paths: a key, a token, and the token in the query string that the browser's event stream uses.",
+    "the_key": "api_keys.last_client holds the client that last used the key. A change of client is written at once with its time; otherwise the time is written at most once a minute, as before. GET /auth/api-keys serves it to the key's owner and Settings shows it beside the last-used time.",
+    "the_author": "missions.created_by is the caller's display name, trimmed and cut to 100 characters, when the caller sends none or only spaces. A name the caller sends is kept. The Librarian still writes \"librarian\" and the dormant Python MCP server still writes \"mcp-tool\".",
+    "how_it_is_enforced": "every function that builds one of the four rows takes the writer as a required keyword argument. A test reads every file under app/ and fails when one of the four models is built without it, whether the construction is written by name, under another name, through a module, from a relative import, through a second name for the model or as cls(...) in the model's own class; a written-out written_by(None) does not count. A second test refuses rows added around the models.",
+    "migration": "060_row_writers, after 059_report_origin. It takes the locks on all five tables in one NOWAIT statement, tried again for up to 30 seconds (app/core/migration_locks.py), then adds the columns. It holds all the tables or none and never queues. Downgrade removes the columns the same way.",
+    "contracts": "rbook/contracts/mission-authoring-contract.md describes the record, the author and the key's last client; rbook/contracts/evidence-ledger-contract.md says what an entry records.",
+    "not_changed": "no response serves the four columns and nothing reads them to decide access (constraint c:3, the rule that access changes lock no one out). No old row is filled in. The dormant Python MCP server behaves as before (decision 650)."
+  },
+  "tests": {
+    "written_first": "46 of the new tests failed on behaviour before the change. The lock tests were written against a helper that did nothing: 6 failed.",
+    "backend_suite": "whole suite as CI runs it, in its own copy of the tree, at 13008807: 3,535 passed, 4 skipped, 12 deselected (the quarantined tests CI also leaves out), exit 0",
+    "integration_suite": "whole suite on PostgreSQL 15 at 13008807: 181 passed, 3 skipped, run while the backend suite was also running",
+    "what_the_first_whole_runs_found": "four things the narrower runs had missed, all in tests: a hand-written documents table without the new columns; a stand-in with the old signature; a migration test that added a row through the current model at an older revision (learning 351); and sign-in headers shared by the whole run that one test changed for every later one (learning 352). Learning 353 is the rule this left: run both whole suites before the first push of a model or signature change.",
+    "on_postgresql": "the migration up and down; the migration waiting for api_keys while it is in use, without holding missions, then finishing; free tables all locked; none held while one is in use and the transaction still usable after the budget; any other error raised at once; a quoted table name; the models' columns all present; a row keeping its key's id and name after the key's row is deleted.",
+    "frontend": "53 files, 517 unit tests; type-check and lint exit 0; the four Settings browser tests against a production build. The client string beside a key was rendered at a phone's width (390) with a long string in light and in dark, and both pictures were looked at: the string wraps inside its row and the page does not scroll sideways.",
+    "lint_and_scans": "ruff 0.8.0 on the 60 changed Python files, the credential scan, the receipt email scan, the format-only check and the document reference check all exit 0"
+  },
+  "independent_review": {
+    "what_it_was": "a separate reviewer with its own copy of the tree, asked to refute the change. It reports: no production path writes one of the four rows without a writer or with the wrong one; none of the five new values is served (780 GETs as a member and as an admin); sign-in is unaffected by an absent, empty, NUL-bearing, line-breaking or 100 KB User-Agent; the API's published description differs from main only by the key list's last_client; code from before the change runs against the new schema.",
+    "found_and_fixed_here": [
+      "the migration's five-second lock timeout bounded each wait on its own, so one long read on the last table could have kept the other four closed to everyone for the length of the wait: replaced by taking every lock in one NOWAIT statement (decision 705, learning 354)",
+      "the source check did not see a model built as cls(...), through a module or from a relative import, and Mission.from_mission_protocol built a mission with no writer: the check sees them now and the constructor takes a writer",
+      "no test held the key list to the caller's own keys: one does now (the filter itself was already right)",
+      "14 of its 70 mutations survived: the lines they pointed at now have tests, and re-making 14 such mutations, all 14 fail",
+      "contract wording: a mission is never the server's own; rows are empty from before the deploy, not from before a calendar day; packages before 2.2.2 read as \"node\"; how a key's last client is written"
+    ],
+    "left_as_it_is": "a key that two clients use in strict turn is written on every request (the review measured 20 writes in 20 requests, against 1 for one client): kept, and said in the contract (decision 703). A client name with letters outside ASCII may not read as it was typed, because headers are read as Latin-1; it is stored clean and bounded, which a test holds.",
+    "its_own_disclosure": "the reviewer searched another project's checkout on this machine once, read-only, to see what the DeepSearch worker selects. Nothing was changed. The brief it was given did not carry the rule that work in another repository needs the operator's permission (constraint c:10); later briefs do.",
+    "mutations_after_the_fixes": "lock handling: 6 of 6 caught. The lines the review's survivors pointed at: 14 of 14 caught."
+  },
+  "production_before_the_deploy": {
+    "read_only": "2027-01-02 00:55 UTC: schema at 059_report_origin; one session not idle, no open transaction older than a second, none idle in a transaction; about 723 missions, 76,433 ledger entries, 751 reports, 1,900 documents and 10 keys by the planner's estimate.",
+    "display_names": "2027-01-02 01:13 UTC, counts only: 7 users, all active; none has an @ in the display name, none is the sign-in address, none is empty, none is longer than 100. 614 of 620 missions had no created_by."
+  },
+  "criteria": {
+    "a mission, an evidence batch and a brief created through the MCP client on production carry the key snapshot and the client string": "checked after the deploy; added to this receipt then",
+    "a production count of rows created after deploy finds none without its writer and none written with a key without that key's snapshot": "checked after the deploy; added to this receipt then",
+    "a test revokes a key that authored a row and the row keeps its snapshot; no foreign key points at the key table": "met: the test revokes through the API and reads the row back; a second renames the key and older rows keep the old name; a third reads the four tables' foreign keys from the models, and on PostgreSQL the key's row is deleted under a written row",
+    "missions.created_by is filled from the signed-in principal when the caller sends none, and the contract is updated": "met: tests for none, empty, spaces, a sent name, a long display name, spaces around it, and the create-and-submit route; the contract's section \"Who created a mission\"",
+    "built from source, the package sends the host agent's name once the handshake supplies it and one id per tool call": "met from source on pull request 451: the installed-package check drives 75 tool calls and asserts the agent's name on every request, one id per call never reused, and three calls at once keeping their own ids. It is not merged: no package change goes to main before 2.2.2 is on the registry."
+  },
+  "decisions": [
+    699,
+    701,
+    702,
+    703,
+    704,
+    705
+  ],
+  "learnings": [
+    351,
+    352,
+    353,
+    354
+  ]
+}
