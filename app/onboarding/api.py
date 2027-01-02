@@ -18,6 +18,7 @@ from fastapi import (
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
+from app.core import access_events
 from app.core.attribution import Writer, written_by
 from app.core.authorization import accessible_filter, authorize_or_403
 from app.core.config import settings
@@ -124,6 +125,7 @@ def register_document(
             status_code=404, detail=f"Project {payload.project_id} not found"
         )
     authorize_or_403(user, "upload", project, db)
+    access_events.note(project_id=project.id)
 
     payload_dict = payload.model_dump()
     idempotency = _idempotency(request=request, key=idempotency_key, db=db)

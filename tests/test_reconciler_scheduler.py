@@ -144,6 +144,8 @@ def test_run_reconciliation_once_maps_summary(monkeypatch):
     monkeypatch.setattr(rm, "MissionResultMaterializationService", FakeService)
     # METER-0: the tick also sweeps terminal missions without a usage row.
     monkeypatch.setattr(usage, "sweep_unrecorded_terminal_missions", lambda db, limit: 2)
+    # S69-READS: the pass also removes counted calls older than 180 days.
+    monkeypatch.setattr(sched, "_prune_access_events", lambda db: 5)
     counts = sched.run_reconciliation_once()
     assert counts == {
         "scanned": 7,
@@ -152,6 +154,7 @@ def test_run_reconciliation_once_maps_summary(monkeypatch):
         "failed": 0,
         "skipped_soft_deleted": 4,
         "usage_recorded": 2,
+        "access_events_pruned": 5,
     }
 
 

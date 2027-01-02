@@ -68,9 +68,11 @@ class _Recorder:
     def __init__(self):
         self.errors: list[str] = []
         self.warnings: list[str] = []
+        self.tracebacks: list[bool] = []
 
     def error(self, message, *args, **kwargs):
         self.errors.append(message % args if args else message)
+        self.tracebacks.append(bool(kwargs.get("exc_info")))
 
     def warning(self, message, *args, **kwargs):
         self.warnings.append(message % args if args else message)
@@ -486,6 +488,19 @@ class TestKinds:
             ("document_upload", "app.onboarding.api.register_document"),
         ]
 
+    def test_a_document_registered_by_path_keeps_its_project(self, client, db_session):
+        user = _user(db_session, "agent@example.com", role=ROLE_ADMIN)
+        headers, _ = _key(db_session, user)
+        project = _project(db_session, user)
+
+        response = client.post(
+            f"{API}/documents", headers=headers,
+            json={"project_id": str(project.id), "name": "notes.md", "file_path": "no-such-file.md"},
+        )
+
+        row = _only(db_session)
+        assert (row.kind, row.project_id, row.status_code) == ("document_upload", project.id, response.status_code)
+
 
 # --------------------------------------------------------------------------- what a row holds
 
@@ -751,6 +766,54 @@ class TestCountingNeverFailsTheCaller:
         assert "not counted" in recorder.errors[0]
         monkeypatch.undo()
         assert _rows(db_session) == []
+
+    def test_the_log_of_a_failed_write_holds_none_of_what_the_row_held(self, client, db_session, monkeypatch):
+        """With storing switched on a row holds what was searched for, and the database's own
+        error repeats the statement, its values and the failing row."""
+        from sqlalchemy.exc import IntegrityError
+
+        monkeypatch.setattr(settings, "access_events_store_query", True)
+        user = _user(db_session, "agent@example.com")
+        headers, _ = _key(db_session, user)
+        project = _project(db_session, user)
+        recorder = _Recorder()
+        monkeypatch.setattr(access_events, "logger", recorder)
+
+        def refused(values):
+            raise IntegrityError(
+                "INSERT INTO access_events (query_text) VALUES (%(query_text)s)",
+                values,
+                Exception('null value in column "kind" violates not-null constraint\nDETAIL:  Failing row contains (copper tariffs).'),
+            )
+
+        monkeypatch.setattr(access_events, "_write", refused)
+
+        response = client.get(
+            f"{API}/evidence/search", headers=headers, params={"project_id": str(project.id), "q": "copper tariffs"},
+        )
+
+        assert response.status_code == 200
+        assert len(recorder.errors) == 1
+        assert "copper tariffs" not in recorder.errors[0]
+        assert str(project.id) not in recorder.errors[0]
+        assert 'null value in column "kind" violates not-null constraint' in recorder.errors[0]
+        assert "GET evidence.search_evidence answered 200" in recorder.errors[0]
+        assert recorder.tracebacks == [False], "the traceback of a database error repeats the row"
+
+    def test_a_fault_that_is_not_the_databases_is_logged_with_where_it_happened(self, client, db_session, monkeypatch):
+        user = _user(db_session, "agent@example.com")
+        headers, _ = _key(db_session, user)
+        recorder = _Recorder()
+        monkeypatch.setattr(access_events, "logger", recorder)
+
+        def broken(values):
+            raise RuntimeError("no thread to run on")
+
+        monkeypatch.setattr(access_events, "_write", broken)
+
+        assert client.get(f"{API}/projects", headers=headers).status_code == 200
+        assert "RuntimeError: no thread to run on" in recorder.errors[0]
+        assert recorder.tracebacks == [True]
 
     def test_a_missing_table_costs_the_caller_nothing(self, client, db_session, monkeypatch):
         user = _user(db_session, "agent@example.com")

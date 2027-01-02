@@ -7,7 +7,8 @@ an agent's, including a call refused before anyone was signed in.
 Two figures say whether agents look at what is already known before they start new
 research. A research start is a mission an agent submitted, or an evidence session an
 agent began: the earliest ledger entry under a project's session key, when an agent
-wrote it. A recall call is a ledger search, a document search or an ask.
+captured it. What the DeepSearch worker delivers for a mission is not a second start.
+A recall call is a ledger search, a document search or an ask.
 
 - Recall before research: the share of research starts whose caller made a successful
   recall call on the same project in the sixty minutes before.
@@ -47,6 +48,7 @@ from app.schemas.usage_review import (
     UsageReviewResponse,
     UsageWeek,
 )
+from app.services.evidence_ledger import MCP_AGENT_ORIGIN
 
 DEFAULT_WEEKS = 4
 MAX_WEEKS = 26
@@ -226,8 +228,16 @@ def _submitted_missions(db: Session, begins: datetime, ends: datetime) -> list[_
     return [_Start(at, _caller(key_id, user_id), project_id) for at, key_id, user_id, project_id in rows]
 
 
-def _written_by_an_agent(writer_kind: str | None, writer_client: str | None) -> bool:
-    """The same rule that decides which calls are counted: a key, or the package's own name."""
+def _captured_by_an_agent(origin: str | None, writer_kind: str | None, writer_client: str | None) -> bool:
+    """Whether an agent captured this entry.
+
+    The entry has to have come through the capture route: what the DeepSearch worker
+    delivers for a mission is written with a key too, the service account's, and the
+    mission's submit is already that research start. Then the rule is the one that decides
+    which calls are counted: a key, or the package's own name.
+    """
+    if origin != MCP_AGENT_ORIGIN:
+        return False
     if writer_kind == KEY:
         return True
     return writer_kind == SIGNED_IN and bool(writer_client) and writer_client.startswith(PACKAGE_CLIENT)
@@ -237,7 +247,7 @@ def _begun_evidence_sessions(db: Session, begins: datetime, ends: datetime) -> l
     """The evidence sessions agents began in the period.
 
     A session is a project's session key. It began when its earliest entry was written, and
-    it is an agent's start when an agent wrote that entry.
+    it is an agent's start when an agent captured that entry.
     """
     earliest = func.min(LedgerEntry.created_at)
     began_here = {
@@ -254,6 +264,7 @@ def _begun_evidence_sessions(db: Session, begins: datetime, ends: datetime) -> l
             LedgerEntry.project_id,
             LedgerEntry.session_key,
             LedgerEntry.created_at,
+            LedgerEntry.origin,
             LedgerEntry.writer_kind,
             LedgerEntry.writer_key_id,
             LedgerEntry.writer_client,
@@ -265,12 +276,12 @@ def _begun_evidence_sessions(db: Session, begins: datetime, ends: datetime) -> l
     )
     starts: list[_Start] = []
     seen: set[tuple[Any, str]] = set()
-    for project_id, session_key, created_at, writer_kind, writer_key_id, writer_client, owner_id in entries:
+    for project_id, session_key, created_at, origin, writer_kind, writer_key_id, writer_client, owner_id in entries:
         session = (project_id, session_key)
         if session not in began_here or session in seen:
             continue
         seen.add(session)
-        if _written_by_an_agent(writer_kind, writer_client):
+        if _captured_by_an_agent(origin, writer_kind, writer_client):
             starts.append(_Start(created_at, _caller(writer_key_id, owner_id), project_id))
     return starts
 

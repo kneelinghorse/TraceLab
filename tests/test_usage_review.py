@@ -212,6 +212,9 @@ class TestWeeks:
 
         assert [week["start"] for week in review["weeks"]] == ["2027-01-02"]
 
+    def test_asked_from_a_day_that_has_not_come_there_are_no_weeks(self, db_session):
+        assert _review(db_session, start=date(2027, 2, 1), weeks=4)["weeks"] == []
+
     def test_a_call_on_the_boundary_belongs_to_the_week_it_opens(self, db_session):
         _event(db_session, OTHER, WEEK)
         _event(db_session, OTHER, WEEK - timedelta(microseconds=1))
@@ -513,14 +516,26 @@ class TestResearchStarts:
         assert _this_week(db_session)["research_starts"]["evidence_sessions"] == 2
 
     def test_a_session_nobodys_agent_began_is_not_a_start(self, db_session, project):
-        # The worker's own entries, a person's in the web app, and one with no writer recorded.
-        _entry(db_session, project, "worker", MIDWEEK, origin="deepsearch-worker", writer_kind="server", writer_client=None)
+        # A person's in the web app, and one with no writer recorded.
         _entry(db_session, project, "person", MIDWEEK, writer_kind=SIGNED_IN, writer_client=BROWSER)
         _entry(db_session, project, "unknown", MIDWEEK, writer_kind=None, writer_client=None)
         # An agent adding to a session it did not begin does not begin it.
-        _entry(db_session, project, "worker", MIDWEEK + timedelta(hours=1))
+        _entry(db_session, project, "person", MIDWEEK + timedelta(hours=1))
 
         assert _this_week(db_session)["research_starts"]["evidence_sessions"] == 0
+
+    def test_what_the_worker_delivers_is_not_a_second_start(self, db_session, project):
+        """A mission's findings arrive written with the service key. The mission's submit is the start."""
+        agent = Agent()
+        _event(db_session, "mission_submit", MIDWEEK, agent, project_id=project.id)
+        delivered = f"deepsearch:{uuid4()}"
+        worker = Agent(role=ROLE_SERVICE, client="python-httpx/0.28.1")
+        _entry(db_session, project, delivered, MIDWEEK + timedelta(minutes=20), worker,
+               origin="deepsearch-worker", writer_client="python-httpx/0.28.1")
+        # An agent adding to what the worker delivered does not begin it either.
+        _entry(db_session, project, delivered, MIDWEEK + timedelta(hours=1), agent)
+
+        assert _this_week(db_session)["research_starts"] == {"mission_submits": 1, "evidence_sessions": 0, "total": 1}
 
     def test_a_package_set_up_with_a_signed_in_token_begins_a_session(self, db_session, project):
         _entry(db_session, project, "token-session", MIDWEEK, writer_kind=SIGNED_IN, writer_client=PACKAGE)

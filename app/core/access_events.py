@@ -28,6 +28,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from starlette.datastructures import Headers, QueryParams
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -295,6 +296,13 @@ def _row_for(
     }
 
 
+def _reason(error: Exception) -> str:
+    """Why a row was not written, in one line that holds none of the row's values."""
+    cause = getattr(error, "orig", None) or error
+    first_line = (str(cause).strip().splitlines() or [""])[0]
+    return f"{type(cause).__name__}: {first_line[:300]}"
+
+
 def _write(values: dict[str, Any]) -> None:
     from app.models.access_event import AccessEvent
 
@@ -347,13 +355,18 @@ class AccessEventsMiddleware:
             values = _row_for(scope, notes, status_code, arrived_at, duration_ms)
             if values is not None:
                 await asyncio.to_thread(_write, values)
-        except Exception:
+        except Exception as error:
+            # A database error's own text repeats the statement and the row's values, and
+            # with storing switched on those include what was searched for. So only the
+            # database's first line is logged for one, and the traceback for anything else.
+            from_the_database = isinstance(error, SQLAlchemyError)
             logger.error(
-                "access event not counted: %s %s answered %s",
+                "access event not counted: %s %s answered %s: %s",
                 scope.get("method"),
                 handler_name(scope.get("endpoint")) or "no route",
                 status_code,
-                exc_info=True,
+                _reason(error),
+                exc_info=not from_the_database,
             )
 
 

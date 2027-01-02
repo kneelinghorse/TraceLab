@@ -204,11 +204,15 @@ class TestCountsOnPostgresql:
 
             # An evidence session the agent began this week, and one that began last week.
             # The new one begins two hours after the agent's last search, so nothing precedes it.
-            for session_key, at in (
-                ("new-session", MIDWEEK + timedelta(hours=2)),
-                ("new-session", MIDWEEK + timedelta(hours=2, minutes=30)),
-                ("old-session", MIDWEEK - timedelta(days=7)),
-                ("old-session", MIDWEEK + timedelta(hours=3)),
+            # What the worker delivered for the submitted mission is written with a key too,
+            # the service account's, and is not a second start.
+            delivered = f"deepsearch:{uuid4()}"
+            for session_key, at, origin, key, named in (
+                ("new-session", MIDWEEK + timedelta(hours=2), "mcp-agent", agent_key, PACKAGE),
+                ("new-session", MIDWEEK + timedelta(hours=2, minutes=30), "mcp-agent", agent_key, PACKAGE),
+                ("old-session", MIDWEEK - timedelta(days=7), "mcp-agent", agent_key, PACKAGE),
+                ("old-session", MIDWEEK + timedelta(hours=3), "mcp-agent", agent_key, PACKAGE),
+                (delivered, MIDWEEK + timedelta(minutes=20), "deepsearch-worker", worker_key, "python-httpx/0.28.1"),
             ):
                 source = LedgerSource(
                     project_id=project.id, source_url=f"https://example.com/{uuid4().hex}",
@@ -218,10 +222,10 @@ class TestCountsOnPostgresql:
                 db.flush()
                 db.add(
                     LedgerEntry(
-                        project_id=project.id, session_key=session_key, claim="A claim",
+                        project_id=project.id, session_key=session_key, origin=origin, claim="A claim",
                         source_url=source.source_url, source_id=source.id, disposition="supporting",
-                        created_at=at, updated_at=at, writer_kind="key", writer_key_id=agent_key,
-                        writer_client=PACKAGE, owner_id=owner.id,
+                        created_at=at, updated_at=at, writer_kind="key", writer_key_id=key,
+                        writer_client=named, owner_id=owner.id,
                     )
                 )
             for tokens in (1_000, None, 250):
