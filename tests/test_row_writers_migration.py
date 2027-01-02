@@ -66,6 +66,42 @@ def test_it_adds_the_record_to_the_four_tables_and_keeps_their_rows(monkeypatch)
         assert conn.execute(text("SELECT name FROM api_keys")).scalar() == "An old key"
 
 
+def test_upgrade_and_downgrade_first_take_every_table_the_migration_touches(monkeypatch):
+    """Both directions, all five tables, before the first change, with the waiting rules left at their defaults."""
+    migration = _migration()
+    engine = create_engine("sqlite://")
+    calls = []
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE api_keys (id CHAR(36) PRIMARY KEY)"))
+        for table in WRITTEN_TABLES:
+            conn.execute(text(f"CREATE TABLE {table} (id CHAR(36) PRIMARY KEY)"))
+        monkeypatch.setattr(migration, "op", Operations(MigrationContext.configure(conn)))
+
+        def taken(bind, tables, **options):
+            calls.append(
+                {
+                    "tables": sorted(tables),
+                    "options": options,
+                    "on the migration's connection": bind is migration.op.get_bind(),
+                    "changed so far": sorted(
+                        table
+                        for table in (*WRITTEN_TABLES, "api_keys")
+                        if {"writer_kind", "last_client"} & set(_columns(conn, table))
+                    ),
+                }
+            )
+
+        monkeypatch.setattr(migration, "lock_tables_together", taken)
+        migration.upgrade()
+        migration.downgrade()
+
+    every_table = sorted((*WRITTEN_TABLES, "api_keys"))
+    assert calls == [
+        {"tables": every_table, "options": {}, "on the migration's connection": True, "changed so far": []},
+        {"tables": every_table, "options": {}, "on the migration's connection": True, "changed so far": every_table},
+    ]
+
+
 def test_its_columns_are_the_models_columns():
     """The migration and the models are written by hand in two places; this keeps them the same."""
     from app.core.database import Base

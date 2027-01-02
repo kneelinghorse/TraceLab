@@ -8,6 +8,7 @@ once when any is taken, holds nothing while it waits, and tries again for a boun
 
 from __future__ import annotations
 
+import io
 import threading
 import time
 from uuid import uuid4
@@ -88,10 +89,12 @@ class TestLockTablesTogether:
         with pg_engine.connect() as reader, reader.begin() as reading:
             # An ordinary transaction that has read the SECOND table and not finished.
             reader.execute(text(f'SELECT count(*) FROM "{second}"')).scalar()  # noqa: S608 - the test's own table name
-            worker = threading.Thread(target=migrate)
+            worker = threading.Thread(target=migrate, daemon=True)
             worker.start()
             reads = 0
+            patience = time.monotonic() + 30
             while worker.is_alive():
+                assert time.monotonic() < patience, "it never gave up, with a budget of one second"
                 # The FIRST table stays readable all the while: nothing is held on it.
                 _read_without_queueing(pg_engine, first)
                 reads += 1
@@ -123,7 +126,7 @@ class TestLockTablesTogether:
         with pg_engine.connect() as reader:
             reading = reader.begin()
             reader.execute(text(f'SELECT count(*) FROM "{second}"')).scalar()  # noqa: S608 - the test's own table name
-            worker = threading.Thread(target=migrate)
+            worker = threading.Thread(target=migrate, daemon=True)
             worker.start()
             assert trying.wait(timeout=30)
             time.sleep(0.6)
@@ -136,6 +139,45 @@ class TestLockTablesTogether:
         assert outcome["after_the_other_let_go"] is True
         assert 0.6 <= outcome["seconds"] < 10.0, outcome
         assert outcome["held"] == {first: {"AccessExclusiveLock"}, second: {"AccessExclusiveLock"}}
+
+    def test_failed_attempts_leave_nothing_open(self, pg_engine, two_tables):
+        """Each attempt is a subtransaction. One that is rolled back to and not released stays open."""
+        _, second = two_tables
+        with pg_engine.connect() as reader, reader.begin() as reading:
+            reader.execute(text(f'SELECT count(*) FROM "{second}"')).scalar()  # noqa: S608 - the test's own table name
+            with pg_engine.connect() as conn, conn.begin() as transaction:
+                with pytest.raises(OperationalError):
+                    lock_tables_together(conn, two_tables, budget_seconds=1.0, pause_seconds=0.02)
+                left_open = conn.execute(
+                    text("SELECT count(*) FROM pg_locks WHERE pid = pg_backend_pid() AND locktype = 'transactionid'")
+                ).scalar()
+                transaction.rollback()
+            reading.rollback()
+
+        # Dozens of attempts were made in that second; at most the transaction's own id is left.
+        assert left_open <= 1
+
+    def test_giving_up_names_who_holds_the_tables(self, pg_engine, two_tables):
+        """The error a failed deploy prints says what to look at; it does not depend on any logging setup."""
+        first, second = two_tables
+        with pg_engine.connect() as reader, reader.begin() as reading:
+            reader.execute(text(f'SELECT count(*) FROM "{second}"')).scalar()  # noqa: S608 - the test's own table name
+            holder = reader.execute(text("SELECT pg_backend_pid()")).scalar()
+            with pg_engine.connect() as conn, conn.begin() as transaction:
+                with pytest.raises(OperationalError) as raised:
+                    lock_tables_together(conn, two_tables, budget_seconds=0.3, pause_seconds=0.05)
+                still_usable = conn.execute(text("SELECT 1")).scalar()
+                transaction.rollback()
+            reading.rollback()
+
+        said = str(raised.value)
+        assert raised.value.orig.pgcode == "55P03"
+        assert f"Could not lock {first}, {second} within 0.3 seconds." in said
+        held = said.split("Held now:")[1].split("\n")[0]
+        assert f"pid {holder} (client backend, idle in transaction" in held
+        assert f"holds AccessShareLock on {second}" in held
+        assert first not in held
+        assert still_usable == 1
 
     def test_any_other_error_is_raised_at_once(self, pg_engine):
         with pg_engine.connect() as conn, conn.begin() as transaction:
@@ -160,6 +202,23 @@ class TestLockTablesTogether:
 
 
 class TestTheRowWritersMigrationUsesIt:
+    LOCK = "LOCK TABLE missions, ledger_entries, reports, documents, api_keys IN ACCESS EXCLUSIVE MODE NOWAIT"
+
+    @pytest.mark.parametrize("direction", ["upgrade", "downgrade"])
+    def test_written_as_a_script_it_takes_the_locks_before_the_first_change(self, alembic_cfg, direction):
+        """`alembic upgrade --sql` writes SQL for someone to run by hand; there is no connection to try again on."""
+        alembic_cfg.output_buffer = io.StringIO()
+
+        if direction == "upgrade":
+            command.upgrade(alembic_cfg, f"{REV_059}:060_row_writers", sql=True)
+        else:
+            command.downgrade(alembic_cfg, f"060_row_writers:{REV_059}", sql=True)
+
+        script = alembic_cfg.output_buffer.getvalue()
+        assert script.count(self.LOCK) == 1
+        assert script.index(self.LOCK) < script.index("ALTER TABLE")
+        assert "SAVEPOINT" not in script
+
     def test_it_waits_for_the_last_table_without_holding_the_first(self, alembic_cfg, migration_db_url):
         """api_keys is the last table migration 060 touches and missions the first."""
         engine = create_engine(migration_db_url)
@@ -177,7 +236,7 @@ class TestTheRowWritersMigrationUsesIt:
             with engine.connect() as reader:
                 reading = reader.begin()
                 reader.execute(text("SELECT count(*) FROM api_keys")).scalar()
-                worker = threading.Thread(target=upgrade)
+                worker = threading.Thread(target=upgrade, daemon=True)
                 worker.start()
                 reads = 0
                 deadline = time.monotonic() + 1.5
@@ -189,6 +248,7 @@ class TestTheRowWritersMigrationUsesIt:
                 reading.rollback()
                 worker.join(timeout=60)
 
+            assert not worker.is_alive(), "the migration did not finish once the table was free"
             assert still_waiting, "the migration did not wait for the table that was in use"
             assert result == {"upgraded": True}, result
             assert reads >= 3
