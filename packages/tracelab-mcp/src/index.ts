@@ -17,7 +17,7 @@
  * 6. tracelab_mission          — actions: create, list, get, update (CRUD; list sorts by created/updated)
  * 7. tracelab_mission_execution — actions: submit, status, preview, logs, events, cancel, promote_report (DS-bound lifecycle)
  * 8. tracelab_evidence         — actions: capture, note, list, search, promote, get
- * 9. tracelab_home             — actions: snapshot, favorites, activity, activity_summary
+ * 9. tracelab_home             — actions: snapshot, favorites, activity, activity_summary, usage
  *
  * MCP-2 (sprint-52): per-user acknowledgements (favorites, saved searches and
  * the activity viewed watermark) and every DELETE route stay REST/UI-only by
@@ -748,14 +748,16 @@ export const TOOLS: Tool[] = [
   },
   {
     name: 'tracelab_home',
-    description: 'Caller-scoped home and recent-activity reads. Server totals are preserved; every request is fresh. A human credential is required (device-code login or a user API key); service principals are rejected. Actions: snapshot (recent activity, active runs, recent reports/projects and evidence activity; mission copies are excluded from recent reports and report activity because the mission already appears), favorites (page, page_size, project_id), activity (one recency-ordered stream of missions, reports and evidence; page, page_size; each item carries type, id, title, status, occurred_at, href and viewed/new flags: new means unviewed and occurred within the last 3 days), activity_summary (new_total and by_type count unviewed items within 3 days; completed_missions_new counts only unviewed completed missions whose completed_at is within 3 days and drives the Missions sidebar dot). Marking activity as viewed stays in the UI (decision #459).',
+    description: 'Caller-scoped home and recent-activity reads. Server totals are preserved; every request is fresh. A human credential is required (device-code login or a user API key); service principals are rejected. Actions: snapshot (recent activity, active runs, recent reports/projects and evidence activity; mission copies are excluded from recent reports and report activity because the mission already appears), favorites (page, page_size, project_id), activity (one recency-ordered stream of missions, reports and evidence; page, page_size; each item carries type, id, title, status, occurred_at, href and viewed/new flags: new means unviewed and occurred within the last 3 days), activity_summary (new_total and by_type count unviewed items within 3 days; completed_missions_new counts only unviewed completed missions whose completed_at is within 3 days and drives the Missions sidebar dot). Marking activity as viewed stays in the UI (decision #459). usage (for an administrator only; anyone else gets the API\'s refusal): the weekly review of the calls agents made, oldest week first. Each week gives agents\' calls by kind and by client, the same calls as the rows of a table (waiting, writing, reading documents and reports, reading the ledger, searching and asking, everything else), tool calls per mission waited on, tokens by kind, and two figures: recall_before_research (the share of research starts whose caller searched or asked on the same project in the hour before) and ledger_recall_per_research_start (ledger searches that returned something, divided by research starts). A research start is a mission an agent submitted or an evidence session an agent began. The service account\'s calls and benchmark runs are shown apart. weeks (1 to 26, default 4) says how many seven-day periods; start (a date, YYYY-MM-DD, UTC) says where the first begins, and without it they are calendar weeks, Monday to Monday, ending with this week. A week still running has complete: false.',
     inputSchema: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['snapshot', 'favorites', 'activity', 'activity_summary'] },
+        action: { type: 'string', enum: ['snapshot', 'favorites', 'activity', 'activity_summary', 'usage'] },
         page: { type: 'integer', minimum: 1 },
         page_size: { type: 'integer', minimum: 1, maximum: 100 },
         project_id: { type: 'string', format: 'uuid' },
+        weeks: { type: 'integer', minimum: 1, maximum: 26, description: 'usage only: how many seven-day periods to return. Default 4.' },
+        start: { type: 'string', format: 'date', description: 'usage only: the first day of the first period (YYYY-MM-DD, UTC). Default: calendar weeks ending with this week.' },
       },
       required: ['action'],
       additionalProperties: false,
@@ -1179,6 +1181,10 @@ const NeighborhoodInput = z.object({
 });
 const ActivityInput = z.object({ ...PageFields });
 const ActivitySummaryInput = z.object({});
+const UsageInput = z.object({
+  weeks: z.number().int().min(1).max(26).optional(),
+  start: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'must be a date written YYYY-MM-DD').optional(),
+});
 
 // Tool handlers
 async function handleSearchPedr(args: unknown) {
@@ -2472,6 +2478,11 @@ async function handleActivitySummary(args: unknown) {
   return rawJsonResponse(await client.getActivitySummary());
 }
 
+// The API decides who may read the review. A caller who is not an administrator gets its refusal.
+async function handleUsage(args: unknown) {
+  return rawJsonResponse(await client.getUsageReview(UsageInput.parse(args)));
+}
+
 async function handleCaptureEvidence(args: unknown) {
   const input = CaptureEvidenceInput.parse(args);
   const result = await client.captureEvidence(input);
@@ -2718,7 +2729,7 @@ export async function handleTracelabEvidence(args: unknown) {
   }
 }
 
-const HOME_ACTIONS = ['snapshot', 'favorites', 'activity', 'activity_summary'] as const;
+const HOME_ACTIONS = ['snapshot', 'favorites', 'activity', 'activity_summary', 'usage'] as const;
 export async function handleTracelabHome(args: unknown) {
   const action = getAction(args);
   switch (action) {
@@ -2726,6 +2737,7 @@ export async function handleTracelabHome(args: unknown) {
     case 'favorites': return await handleFavorites(args);
     case 'activity': return await handleActivity(args);
     case 'activity_summary': return await handleActivitySummary(args);
+    case 'usage': return await handleUsage(args);
     default: return unknownAction('tracelab_home', action, HOME_ACTIONS);
   }
 }

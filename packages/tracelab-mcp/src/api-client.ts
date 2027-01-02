@@ -596,6 +596,34 @@ export interface ActivityPage {
 }
 export interface ActivitySummary { generated_at: string; new_total: number; by_type: Record<string, number>; completed_missions_new: number }
 export type MissionSort = 'created_desc' | 'created_asc' | 'updated_desc' | 'updated_asc';
+/** One group of counted calls in a week of the usage review. */
+export interface UsageCallGroup {
+  calls: number;
+  succeeded: number;
+  by_kind: Record<string, number>;
+  by_client: { client: string | null; calls: number; by_kind: Record<string, number> }[];
+}
+export interface UsageWeek {
+  start: string;
+  end: string;
+  complete: boolean;
+  agents: UsageCallGroup;
+  service_account: UsageCallGroup;
+  benchmark: UsageCallGroup;
+  rows: { row: string; label: string; calls: number; kinds: Record<string, number> }[];
+  mission_waits: { missions: number; status_requests: number; tool_calls: number; tool_calls_per_mission: number | null };
+  tokens: { kind: string; records: number; total_tokens: number }[];
+  research_starts: { mission_submits: number; evidence_sessions: number; total: number };
+  recall_before_research: { starts: number; preceded_by_recall: number; share: number | null };
+  ledger_recall_per_research_start: { ledger_searches_with_results: number; research_starts: number; per_research_start: number | null };
+}
+export interface UsageReview {
+  generated_at: string;
+  counted_since: string | null;
+  kept_days: number;
+  query_text_stored: boolean;
+  weeks: UsageWeek[];
+}
 export interface HomeSnapshot {
   missions: { total: number; by_status: Record<string, number> };
   activity: ActivityPage;
@@ -780,6 +808,12 @@ export class TraceLabClient {
 
   async getActivitySummary(): Promise<ActivitySummary> {
     return this.request<ActivitySummary>('GET', '/api/v1/activity/summary');
+  }
+
+  /** The weekly review of the calls agents made. The API gives it to an administrator only. */
+  async getUsageReview(options: { weeks?: number; start?: string } = {}): Promise<UsageReview> {
+    const query = readQueryParams(options).toString();
+    return this.request<UsageReview>('GET', `/api/v1/admin/stats/usage-review${query ? `?${query}` : ''}`);
   }
 
   // Non-destructive actions on research objects (MCP-2). Each mirrors the

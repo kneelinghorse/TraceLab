@@ -33,6 +33,12 @@
   name is cut to 40 characters and the version to 24, and a name with no
   letter or digit left is not sent. The package adds nothing about the
   machine; the agent's name is whatever the agent calls itself.
+- `tracelab_home` has a `usage` action: the API's weekly review of the calls
+  agents made, for an administrator only. It takes `weeks` (1 to 26, default
+  4) and `start` (a date, `YYYY-MM-DD`), and returns the review as the API gave
+  it: agents' calls by kind and client, tool calls per mission waited on,
+  tokens by kind, and the two figures about looking before researching. Anyone
+  who is not an administrator gets the API's refusal.
 - Every request made for a tool call carries `X-TraceLab-Tool-Call`, a random
   id that is the same on all of that call's requests and new for the next
   call, so the API can count a tool call once however many requests it takes.

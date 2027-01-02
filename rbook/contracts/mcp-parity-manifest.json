@@ -156,6 +156,26 @@
         "frontend/src/lib/api/librarian.ts#librarianApi.turn:POST:/librarian/turns"
       ],
       "explanation": "MCP-6 gives agents the Librarian's corpus Q&A: tracelab_search.ask calls POST /api/v1/search/ask, a new route that loads and authorizes the project as the Librarian's answer mode does and then calls the same corpus_qa.answer_question. No frontend code calls the new route (the Librarian's answer mode stays on POST /librarian/turns), so the operation count is unchanged at 103. The librarianApi.turn row stays rest-only-by-design, since its conversation is LIB-1's, and now maps to tracelab_search.ask, as librarianApi.createMission maps to tracelab_mission.create. Tools stay at 9; actions go from 49 to 50. The package's next release is the minor 2.1.0."
+    },
+    "s69_reads": {
+      "decision": 712,
+      "measured_totals": {
+        "operations": 119,
+        "live": 114,
+        "dead": 5,
+        "tools": 9,
+        "actions": 51,
+        "covered": 20,
+        "closed-MCP-1": 17,
+        "closed-MCP-2": 7,
+        "rest-only-by-design": 70,
+        "dead-client-code": 5
+      },
+      "added_actions": [
+        "tracelab_home.usage"
+      ],
+      "added_operations": [],
+      "explanation": "S69-READS counts the calls agents make and gives an administrator a weekly review of them. tracelab_home.usage calls GET /api/v1/admin/stats/usage-review and returns the answer as the API gave it; the API refuses anyone who is not an administrator. No page shows the review and no frontend code calls the route, so the operation count is unchanged at 119. Tools stay at 9; actions go from 50 to 51. The action ships in the package's 3.0.0."
     }
   },
   "operations": [
