@@ -18,8 +18,9 @@ from uuid import UUID
 if TYPE_CHECKING:
     from app.core.security import AuthenticatedUser
 
+# The three values of writer_kind.
 KEY = "key"
-TOKEN = "token"  # noqa: S105 - the name of a kind of writer, not a credential
+SIGNED_IN = "token"  # a signed-in token: the web app, or a package set up with one
 SERVER = "server"
 
 # The width of every column that holds a client string.
@@ -40,7 +41,7 @@ class Writer:
         """The writer of a row that a signed-in caller asked for."""
         if user.api_key_id is not None:
             return cls(KEY, key_id=user.api_key_id, key_name=user.api_key_name, client=user.client)
-        return cls(TOKEN, client=user.client)
+        return cls(SIGNED_IN, client=user.client)
 
 
 # For rows no caller asked for: the result document and the report copy the server

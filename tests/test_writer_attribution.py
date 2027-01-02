@@ -22,7 +22,7 @@ from app.core.attribution import (
     KEY,
     SERVER,
     SERVER_WRITER,
-    TOKEN,
+    SIGNED_IN,
     Writer,
     client_string,
     written_by,
@@ -154,7 +154,7 @@ class TestWriter:
         user = AuthenticatedUser(
             user_id=uuid4(), email="person@example.com", display_name="person", role=ROLE_MEMBER, client=BROWSER,
         )
-        assert Writer.of(user) == Writer(TOKEN, key_id=None, key_name=None, client=BROWSER)
+        assert Writer.of(user) == Writer(SIGNED_IN, key_id=None, key_name=None, client=BROWSER)
 
     def test_the_server_has_no_key_and_no_client(self):
         assert Writer(SERVER, key_id=None, key_name=None, client=None) == SERVER_WRITER
