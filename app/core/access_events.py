@@ -16,6 +16,10 @@ Counting never costs the caller anything. The row is written after the answer ha
 out, on threads kept for the purpose, and a row that cannot be written is logged as an
 error.
 
+What a caller chose is stored only in a form that cannot carry a message: its name as the
+product names it begins with, its page number no larger than the column holds, and what
+it searched for, when that is stored at all, without the character the database refuses.
+
 These rows are a count. Nothing reads them to decide what a caller may do.
 """
 
@@ -23,10 +27,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import threading
 import time
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -66,9 +71,24 @@ BENCHMARK = "benchmark"
 # the threads the rest of the app shares. That also bounds the connections counting holds.
 WRITERS = 2
 
-# With this many rows waiting to be written the database is not keeping up. Further rows are
-# left out, and the log says so, until there is room again.
-MAX_WAITING = 200
+# No more rows than this wait to be written. Two writers clear a burst of this size in a few
+# seconds, so it is reached only when calls keep arriving faster than rows can be written, or
+# the database is not answering. Further rows are then left out, and the log says how many,
+# until there is room again. Each waiting row holds its call's task and a small dict.
+MAX_WAITING = 2000
+
+# The largest whole number the table's integer columns hold.
+INTEGER_MAX = 2_147_483_647
+
+# A caller's name is stored as the product names it begins with, and no more than this many.
+CLIENT_PARTS = 3
+UNRECOGNISED = "unrecognised"
+# A name of up to 40 characters and a version of up to 24, which is what the MCP package
+# cuts an agent's name and version to before it sends them; a platform of up to 16.
+_NAME = r"[A-Za-z0-9][A-Za-z0-9._-]{0,39}"
+_A_PRODUCT = re.compile(rf"{_NAME}/[A-Za-z0-9][A-Za-z0-9.+_-]{{0,23}}")
+_A_NAME_ALONE = re.compile(_NAME)
+_A_PLATFORM = re.compile(r"\([A-Za-z0-9][A-Za-z0-9._-]{0,15}\)")
 
 OTHER = "other"
 
@@ -155,6 +175,28 @@ def kind_of(endpoint: Any) -> str:
     if kind is not None:
         return kind
     return KIND_OF_MODULE.get(handler.rpartition(".")[0], OTHER)
+
+
+def client_label(sent: str | None) -> str | None:
+    """What is stored of the name a caller sent: the product names it begins with.
+
+    The name is text the caller chose, and the review that names clients is read by an
+    administrator's agent. So a row keeps only the parts that have the form of a product:
+    "name/version", or first a name alone, or after the first a single word in brackets.
+    It stops at the first part that has not, and keeps three at most. Nothing when no
+    name was sent; "unrecognised" when one was and it did not begin with a product.
+    """
+    cleaned = client_string(sent)
+    if cleaned is None:
+        return None
+    kept: list[str] = []
+    for part in cleaned.split()[:CLIENT_PARTS]:
+        is_a_product = _A_PRODUCT.fullmatch(part) is not None
+        fits_its_place = _A_PLATFORM.fullmatch(part) if kept else _A_NAME_ALONE.fullmatch(part)
+        if not is_a_product and fits_its_place is None:
+            break
+        kept.append(part)
+    return " ".join(kept) if kept else UNRECOGNISED
 
 
 def is_counted(caller: AuthenticatedUser | None, client: str | None) -> bool:
@@ -246,14 +288,15 @@ def _row_for(
 ) -> dict[str, Any] | None:
     """The row for a finished call, or nothing when the call is not one that is counted."""
     headers = Headers(scope=scope)
-    client = client_string(headers.get("user-agent"))
+    sent_as = headers.get("user-agent")
     caller = notes.caller
-    if caller is None or not is_counted(caller, client):
+    if caller is None or not is_counted(caller, client_string(sent_as)):
         return None
 
     endpoint = scope.get("endpoint")
     purpose = (headers.get(PURPOSE_HEADER) or "").strip().lower()
-    query = notes.query.strip() if notes.query is not None else None
+    # PostgreSQL holds no NUL in text, and a row it refuses is a call not counted.
+    query = notes.query.replace("\x00", "").strip() if notes.query is not None else None
     return {
         "occurred_at": arrived_at,
         "kind": kind_of(endpoint),
@@ -265,12 +308,12 @@ def _row_for(
         "key_id": caller.api_key_id,
         "user_id": caller.user_id,
         "role": caller.role,
-        "client": client,
+        "client": client_label(sent_as),
         "tool_call": stored_header(headers.get(TOOL_CALL_HEADER), TOOL_CALL_MAX_LENGTH),
         "project_id": notes.project_id or _named_in_the_address(scope, "project_id"),
         "mission_id": notes.mission_id or _named_in_the_address(scope, "mission_id"),
         "result_count": notes.results,
-        "page": notes.page,
+        "page": min(notes.page, INTEGER_MAX) if notes.page is not None else None,
         "purpose": BENCHMARK if purpose == BENCHMARK else None,
         "query_length": len(query) if query is not None else None,
         "query_text": query if query is not None and settings.access_events_store_query else None,
@@ -295,32 +338,84 @@ def _write(values: dict[str, Any]) -> None:
         db.close()
 
 
-class _OncePerMinute:
-    """Says yes at most once a minute, so that a standing fault does not fill the log."""
+class _LeftOut:
+    """Counts the rows left out for want of room, and has it said at most once a minute."""
 
     def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
         self._clock = clock
         self._last: float | None = None
+        self._lock = threading.Lock()
+        # Rows left out since the log was last told.
+        self.left_out = 0
 
-    def __call__(self) -> bool:
-        now = self._clock()
-        if self._last is not None and now - self._last < 60:
-            return False
-        self._last = now
-        return True
+    def one_more(self) -> int | None:
+        """Count one row. Returns how many to report now, or nothing within the minute."""
+        with self._lock:
+            self.left_out += 1
+            now = self._clock()
+            if self._last is not None and now - self._last < 60:
+                return None
+            self._last = now
+            to_report, self.left_out = self.left_out, 0
+            return to_report
 
 
 _writers = ThreadPoolExecutor(max_workers=WRITERS, thread_name_prefix="access-events")
 _room = threading.BoundedSemaphore(MAX_WAITING)
-_behind = _OncePerMinute()
+_behind = _LeftOut()
+
+# The call a row is for, as the log names it: its method, its route function, its status.
+_Call = tuple[Any, str, int]
 
 
-def _write_and_make_room(values: dict[str, Any], room: threading.BoundedSemaphore) -> None:
-    """Write one row, then give back its place among those waiting, whatever became of it."""
+def _not_counted(call: _Call, error: Exception) -> None:
+    # A database error's own text repeats the statement and the row's values, and
+    # with storing switched on those include what was searched for. So only the
+    # database's first line is logged for one, and the traceback for anything else.
+    from_the_database = isinstance(error, SQLAlchemyError)
+    logger.error(
+        "access event not counted: %s %s answered %s: %s",
+        *call,
+        _reason(error),
+        exc_info=False if from_the_database else error,
+    )
+
+
+def _write_and_say(values: dict[str, Any], call: _Call) -> None:
+    """Write one row, on a writer's thread.
+
+    A row that cannot be written is logged here, where it happens: by then the call may
+    have been cancelled, and nobody is waiting to hear of it.
+    """
     try:
         _write(values)
-    finally:
+    except Exception as error:
+        _not_counted(call, error)
+
+
+def _hand_over(values: dict[str, Any], call: _Call) -> Future[None] | None:
+    """Give a row to the writers. Nothing comes back when there is no room for it."""
+    room = _room
+    if not room.acquire(blocking=False):
+        left_out = _behind.one_more()
+        if left_out is not None:
+            logger.error(
+                "access events not counted: %s left out since this was last said, "
+                "because %s rows were already waiting to be written",
+                left_out,
+                MAX_WAITING,
+            )
+        return None
+    try:
+        written = _writers.submit(_write_and_say, values, call)
+    except BaseException:
         room.release()
+        raise
+    # The place is given back when the row has been written, has failed, or was cancelled
+    # before a writer reached it. A writer never runs a cancelled row, so it cannot be left
+    # to the writer.
+    written.add_done_callback(lambda _done: room.release())
+    return written
 
 
 # The rows of calls that failed with an error of the server's, still being written.
@@ -328,37 +423,34 @@ _later: set[asyncio.Task[None]] = set()
 
 
 async def _count(scope: Scope, notes: _Notes, status_code: int, arrived_at: datetime, duration_ms: int) -> None:
-    """Write the row for a finished call, if it is one that is counted. Never raises."""
+    """Write the row for a finished call, if it is one that is counted.
+
+    Raises nothing of its own. Only a cancellation of the call passes through.
+    """
+    call: _Call = (scope.get("method"), handler_name(scope.get("endpoint")) or "no route", status_code)
     try:
         values = _row_for(scope, notes, status_code, arrived_at, duration_ms)
-        if values is None:
-            return
-        room = _room
-        if not room.acquire(blocking=False):
-            if _behind():
-                logger.error(
-                    "access events are not being counted: %s rows are waiting to be written", MAX_WAITING,
-                )
-            return
-        try:
-            written = asyncio.get_running_loop().run_in_executor(_writers, _write_and_make_room, values, room)
-        except BaseException:
-            room.release()
-            raise
-        await written
+        written = _hand_over(values, call) if values is not None else None
     except Exception as error:
-        # A database error's own text repeats the statement and the row's values, and
-        # with storing switched on those include what was searched for. So only the
-        # database's first line is logged for one, and the traceback for anything else.
-        from_the_database = isinstance(error, SQLAlchemyError)
-        logger.error(
-            "access event not counted: %s %s answered %s: %s",
-            scope.get("method"),
-            handler_name(scope.get("endpoint")) or "no route",
-            status_code,
-            _reason(error),
-            exc_info=not from_the_database,
-        )
+        _not_counted(call, error)
+        return
+    if written is None:
+        return
+    try:
+        await asyncio.wrap_future(written, loop=asyncio.get_running_loop())
+    except asyncio.CancelledError:
+        # The call was cancelled, which happens when the server is stopping. A row a writer
+        # has begun is still written. One still waiting is not, and the log says so.
+        if written.cancel():
+            logger.error(
+                "access event not counted: %s %s answered %s: "
+                "the call was cancelled while its row waited to be written",
+                *call,
+            )
+        raise
+    except Exception as error:
+        # The writer says itself when a row cannot be written. This is a fault in the writer.
+        _not_counted(call, error)
 
 
 def _count_later(scope: Scope, notes: _Notes, status_code: int, arrived_at: datetime, duration_ms: int) -> None:

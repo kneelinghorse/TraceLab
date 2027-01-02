@@ -571,7 +571,7 @@ def create_mission(
         mission = _service.create_mission(
             db, data, writer=Writer.of(current_user), author=current_user.display_name,
         )
-        access_events.note(project_id=mission.project_id, mission_id=mission.id)
+        access_events.note(mission_id=mission.id)
         return _to_response(mission)
     except MissionValidationError as exc:
         raise HTTPException(
@@ -623,7 +623,7 @@ def create_and_submit_mission(
         mission = _service.create_mission(
             db, data, writer=Writer.of(current_user), author=current_user.display_name,
         )
-        access_events.note(project_id=mission.project_id, mission_id=mission.id)
+        access_events.note(mission_id=mission.id)
         submit_response = _submit_existing_mission(db=db, mission=mission, submitted_by=current_user.user_id)
         submit_response.message = (
             f"Mission created and {submit_response.message.lower()}"

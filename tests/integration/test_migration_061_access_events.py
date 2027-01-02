@@ -12,7 +12,7 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import create_engine, inspect
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DataError, IntegrityError
 from sqlalchemy.orm import sessionmaker
 
 from alembic import command
@@ -170,6 +170,66 @@ class TestCountsOnPostgresql:
         with sessionmaker(bind=migrated)() as db:
             assert db.query(AccessEvent).one().role == "r" * 50
 
+    def test_what_a_caller_chose_is_stored_in_a_form_postgresql_takes(self, migrated, monkeypatch):
+        """SQLite takes any whole number and any character. PostgreSQL refuses a page number
+        past its integer and a NUL in text, and a refused row is a call that is not counted."""
+        from app.core import access_events
+        from app.core.config import settings
+        from app.core.security import AuthenticatedUser
+        from app.models.access_event import AccessEvent
+
+        monkeypatch.setattr(access_events, "SessionLocal", sessionmaker(bind=migrated))
+        monkeypatch.setattr(settings, "access_events_store_query", True)
+        caller = AuthenticatedUser(
+            user_id=uuid4(), email="agent@example.com", display_name="agent", role="member", api_key_id=uuid4(),
+        )
+        scope = {
+            "type": "http", "method": "GET", "path": "/", "query_string": b"",
+            "headers": [(b"user-agent", (PACKAGE + " and a sentence the caller added").encode())],
+        }
+        notes = access_events._Notes(caller=caller, page=3_000_000_000, query=" copper\x00 tariffs ", results=0)
+
+        access_events._write(access_events._row_for(scope, notes, 200, MIDWEEK, 5))
+
+        with sessionmaker(bind=migrated)() as db:
+            row = db.query(AccessEvent).one()
+            assert (row.page, row.query_text, row.query_length) == (2_147_483_647, "copper tariffs", 14)
+            assert row.client == PACKAGE
+
+        # What the table does with such values as they were sent.
+        with pytest.raises(DataError):
+            access_events._write(_values("ledger_search", MIDWEEK, page=3_000_000_000))
+        with pytest.raises(Exception, match="NUL"):
+            access_events._write(_values("ledger_search", MIDWEEK, query_text="copper\x00 tariffs"))
+
+    def test_the_database_names_the_ten_busiest_clients_and_adds_up_the_rest(self, migrated):
+        from app.models.access_event import AccessEvent
+        from app.services.usage_review import usage_review
+
+        with sessionmaker(bind=migrated)() as db:
+            for number in range(12):
+                name = f"agent-{11 - number:02d}/1.0"
+                db.add(AccessEvent(**_values("other", MIDWEEK, key_id=uuid4(), client=name)))
+                db.add(AccessEvent(**_values("ask", MIDWEEK, key_id=uuid4(), client=name, purpose="benchmark")))
+            for _ in range(3):
+                db.add(AccessEvent(**_values("other", MIDWEEK, key_id=uuid4(), client=None)))
+            db.commit()
+
+            week = usage_review(db, weeks=1, now=NOW).model_dump(mode="json")["weeks"][0]
+
+        # The busiest first; those with as many calls by name. Three names are not named.
+        assert week["agents"]["by_client"] == [{"client": None, "calls": 3}] + [
+            {"client": f"agent-{number:02d}/1.0", "calls": 1} for number in range(9)
+        ]
+        assert week["agents"]["other_clients"] == {"names": 3, "calls": 3}
+        assert [entry["client"] for entry in week["benchmark"]["by_client"]] == [
+            f"agent-{number:02d}/1.0" for number in range(10)
+        ]
+        assert week["benchmark"]["other_clients"] == {"names": 2, "calls": 2}
+        assert week["service_account"] == {
+            "calls": 0, "succeeded": 0, "by_kind": {}, "by_client": [], "other_clients": {"names": 0, "calls": 0},
+        }
+
     def test_rows_past_their_180_days_are_removed(self, migrated):
         from app.core.access_events import prune
         from app.models.access_event import AccessEvent
@@ -234,21 +294,12 @@ class TestCountsOnPostgresql:
             # Last week's call is not in this week.
             event("ask", MIDWEEK - timedelta(days=7), project_id=project.id)
 
-            # An evidence session the agent began this week, and one that began last week.
-            # The new one begins two hours after the agent's last search, so nothing precedes it.
-            # What the worker delivered for the submitted mission is written with a key too,
-            # the service account's, and is not a second start. Nor is a session from the day
-            # before counting began; one begun two hours into it is.
-            delivered = f"deepsearch:{uuid4()}"
-            for session_key, at, origin, key, named in (
-                ("before-the-count", COUNTING_BEGAN - timedelta(days=1), "mcp-agent", agent_key, PACKAGE),
-                ("first-counted", COUNTING_BEGAN + timedelta(hours=2), "mcp-agent", agent_key, PACKAGE),
-                ("new-session", MIDWEEK + timedelta(hours=2), "mcp-agent", agent_key, PACKAGE),
-                ("new-session", MIDWEEK + timedelta(hours=2, minutes=30), "mcp-agent", agent_key, PACKAGE),
-                ("old-session", MIDWEEK - timedelta(days=7), "mcp-agent", agent_key, PACKAGE),
-                ("old-session", MIDWEEK + timedelta(hours=3), "mcp-agent", agent_key, PACKAGE),
-                (delivered, MIDWEEK + timedelta(minutes=20), "deepsearch-worker", worker_key, "python-httpx/0.28.1"),
-            ):
+            def capture(at: datetime, **extra) -> None:
+                values = {"project_id": project.id, "status_code": 201, "result_count": 1, "duration_ms": 25}
+                values.update(extra)
+                event("evidence_capture", at, method="POST", **values)
+
+            def entry(session_key: str, at: datetime, *, origin="mcp-agent", key=agent_key, named=PACKAGE) -> None:
                 source = LedgerSource(
                     project_id=project.id, source_url=f"https://example.com/{uuid4().hex}",
                     source_url_hash=uuid4().hex + uuid4().hex, first_seen_at=at, last_seen_at=at, sighting_count=1,
@@ -263,6 +314,37 @@ class TestCountsOnPostgresql:
                         writer_client=named, owner_id=owner.id,
                     )
                 )
+
+            # A session from the day before counting began: the ledger holds it, the count
+            # does not, and it is not a start. One begun two hours into counting is.
+            entry("before-the-count", COUNTING_BEGAN - timedelta(days=1))
+            entry("first-counted", COUNTING_BEGAN + timedelta(hours=2))
+            capture(COUNTING_BEGAN + timedelta(hours=2))
+            # Last week's session, which the agent adds to this week.
+            entry("old-session", MIDWEEK - timedelta(days=7))
+            capture(MIDWEEK - timedelta(days=7))
+            entry("old-session", MIDWEEK + timedelta(hours=3))
+            capture(MIDWEEK + timedelta(hours=3))
+            # This week's new session begins two hours after the agent's last search, so
+            # nothing precedes it. Its call arrived 400 ms before it wrote two entries at one
+            # instant, and the agent adds a third half an hour later.
+            began = MIDWEEK + timedelta(hours=2)
+            capture(began - timedelta(milliseconds=400), duration_ms=900, result_count=2)
+            entry("new-session", began)
+            entry("new-session", began)
+            entry("new-session", began + timedelta(minutes=30))
+            capture(began + timedelta(minutes=30))
+            # Two sessions that are not starts: one whose call's row could not be written, and
+            # one begun under the benchmark label.
+            entry("row-lost", MIDWEEK + timedelta(hours=4))
+            entry("benchmark-session", MIDWEEK + timedelta(hours=5))
+            capture(MIDWEEK + timedelta(hours=5), purpose="benchmark")
+            # What the worker delivered for the submitted mission is written with a key too,
+            # the service account's, and is not a second start.
+            entry(
+                f"deepsearch:{uuid4()}", MIDWEEK + timedelta(minutes=20),
+                origin="deepsearch-worker", key=worker_key, named="python-httpx/0.28.1",
+            )
             for tokens in (1_000, None, 250):
                 db.add(
                     UsageRecord(
@@ -276,45 +358,42 @@ class TestCountsOnPostgresql:
 
         weeks = review["weeks"]
         assert review["counted_since"] == COUNTING_BEGAN.isoformat()
-        assert [(week["start"], week["fully_counted"]) for week in weeks] == [
+        assert [(row["row"], row["kinds"]) for row in review["table_rows"]][:1] == [("waiting", ["mission_status"])]
+        assert len(review["table_rows"]) == 7
+        assert [(week["start"], week["counted_from_start"]) for week in weeks] == [
             ("2026-11-30", False), ("2026-12-07", True), ("2026-12-14", True), ("2026-12-21", True),
             ("2026-12-28", True), ("2027-01-04", True),
         ]
         # The week counting began in: the worker's first call, and the one session begun after it.
         first_week = weeks[0]
-        assert (first_week["service_account"]["calls"], first_week["agents"]["calls"]) == (1, 0)
+        assert (first_week["service_account"]["calls"], first_week["agents"]["calls"]) == (1, 1)
         assert first_week["research_starts"] == {"mission_submits": 0, "evidence_sessions": 1, "total": 1}
         assert first_week["recall_before_research"] == {"starts": 1, "preceded_by_recall": 0, "share": 0.0}
 
         last_week, week = weeks[-2], weeks[-1]
         assert (last_week["start"], week["start"], week["complete"]) == ("2026-12-28", "2027-01-04", False)
-        assert last_week["agents"]["calls"] == 1
+        assert last_week["agents"]["calls"] == 2
         assert last_week["research_starts"] == {"mission_submits": 0, "evidence_sessions": 1, "total": 1}
 
-        assert (week["agents"]["calls"], week["agents"]["succeeded"]) == (11, 9)
-        assert week["agents"]["by_kind"] == {
-            "mission_status": 4, "mission_create_submit": 1, "mission_submit": 1, "ledger_search": 4, "other": 1,
-        }
-        assert week["agents"]["by_client"] == [
-            {
-                "client": PACKAGE,
-                "calls": 11,
-                "by_kind": {
-                    "ledger_search": 4, "mission_create_submit": 1, "mission_status": 4, "mission_submit": 1, "other": 1,
-                },
-            },
+        assert (week["agents"]["calls"], week["agents"]["succeeded"]) == (14, 12)
+        assert list(week["agents"]["by_kind"].items()) == [
+            ("mission_status", 4), ("evidence_capture", 3), ("mission_create_submit", 1), ("mission_submit", 1),
+            ("ledger_search", 4), ("other", 1),
         ]
+        assert week["agents"]["by_client"] == [{"client": PACKAGE, "calls": 14}]
         assert week["agents"]["other_clients"] == {"names": 0, "calls": 0}
         assert week["service_account"]["calls"] == 1
-        assert week["benchmark"]["by_kind"] == {"ledger_search": 1}
-        assert {row["row"]: row["calls"] for row in week["rows"]} == {
-            "waiting": 4, "writing": 1, "reading_documents_and_reports": 0, "reading_the_ledger": 4,
+        assert week["service_account"]["by_client"] == [{"client": "python-httpx/0.28.1", "calls": 1}]
+        assert week["benchmark"]["by_kind"] == {"evidence_capture": 1, "ledger_search": 1}
+        assert week["rows"] == {
+            "waiting": 4, "writing": 4, "reading_documents_and_reports": 0, "reading_the_ledger": 4,
             "searching_and_asking": 4, "everything_else": 2, "little_used": 0,
         }
         assert week["mission_waits"] == {
             "missions": 1, "status_requests": 4, "tool_calls": 2, "tool_calls_per_mission": 2.0,
         }
         assert week["tokens"] == [{"kind": "search_ask", "records": 3, "total_tokens": 1_250}]
+        # Of the five sessions the ledger shows beginning this week, one is a start.
         assert week["research_starts"] == {"mission_submits": 2, "evidence_sessions": 1, "total": 3}
         assert week["recall_before_research"] == {"starts": 3, "preceded_by_recall": 1, "share": round(1 / 3, 4)}
         # The search read on to its second page is one search.

@@ -39,7 +39,14 @@ from app.models.space_member import SpaceMember
 from app.models.usage_record import UsageRecord
 from app.models.user import User
 from app.models.workspace import Workspace
-from app.services.usage_review import CLIENTS_NAMED, EARLIEST_START, TABLE_ROWS, usage_review
+from app.services.usage_review import (
+    CLIENTS_NAMED,
+    EARLIEST_START,
+    TABLE_ROWS,
+    _busiest_clients,
+    _first_entries,
+    usage_review,
+)
 
 API = settings.api_v1_prefix
 PACKAGE = "tracelab-mcp/2.2.2 (darwin)"
@@ -138,7 +145,18 @@ def _entry(
     writer_kind: str | None = KEY,
     writer_client: str | None = PACKAGE,
     owner_id=None,
+    counted: bool | None = None,
+    arrived: datetime | None = None,
+    took_ms: int = 25,
+    **capture,
 ) -> LedgerEntry:
+    """A ledger entry written at ``at``, and the count row of the capture call that wrote it.
+
+    The row is there whenever the call would have been counted: an agent's capture, made
+    with a key or by the package with a signed-in token. ``counted=False`` leaves it out,
+    as when the row could not be written. The call arrived at ``arrived``, by default the
+    moment the entry was written, and took ``took_ms``.
+    """
     agent = agent if agent is not None else Agent()
     source = LedgerSource(
         project_id=project.id,
@@ -167,6 +185,17 @@ def _entry(
     )
     db.add(entry)
     db.commit()
+    by_the_package = writer_kind == SIGNED_IN and (writer_client or "").startswith("tracelab-mcp/")
+    if counted is None:
+        counted = origin == "mcp-agent" and (writer_kind == KEY or by_the_package)
+    if counted:
+        caller = agent
+        if writer_kind != KEY:
+            caller = Agent(with_key=False, client=writer_client)
+            caller.user_id = owner_id or agent.user_id
+        values = {"project_id": project.id, "status_code": 201, "result_count": 1, "duration_ms": took_ms, "method": "POST"}
+        values.update(capture)
+        _event(db, "evidence_capture", arrived or at, caller, **values)
     return entry
 
 
@@ -291,11 +320,55 @@ class TestCalls:
         by_client = _this_week(db_session)["agents"]["by_client"]
 
         assert by_client == [
-            {"client": OLDER_PACKAGE, "calls": 3, "by_kind": {"mission_status": 2, "ask": 1}},
-            {"client": None, "calls": 2, "by_kind": {OTHER: 2}},
-            {"client": PACKAGE, "calls": 1, "by_kind": {"ask": 1}},
+            {"client": OLDER_PACKAGE, "calls": 3},
+            {"client": None, "calls": 2},
+            {"client": PACKAGE, "calls": 1},
         ]
         assert _this_week(db_session)["agents"]["other_clients"] == {"names": 0, "calls": 0}
+
+    def test_clients_with_as_many_calls_are_named_in_the_order_of_their_names(self, db_session):
+        for name in ("zeta/1.0", None, "alpha/1.0", "mid/1.0"):
+            for _ in range(2):
+                _event(db_session, OTHER, MIDWEEK, Agent(client=name))
+        for _ in range(3):
+            _event(db_session, OTHER, MIDWEEK, Agent(client="busiest/1.0"))
+
+        by_client = _this_week(db_session)["agents"]["by_client"]
+
+        # A caller that sent no name comes first among its equals.
+        assert [entry["client"] for entry in by_client] == ["busiest/1.0", None, "alpha/1.0", "mid/1.0", "zeta/1.0"]
+
+    def test_when_the_tenth_place_is_tied_the_names_decide_who_is_named(self, db_session):
+        for number in range(12):
+            _event(db_session, OTHER, MIDWEEK, Agent(client=f"agent-{11 - number:02d}/1.0"))
+
+        agents = _this_week(db_session)["agents"]
+
+        assert [entry["client"] for entry in agents["by_client"]] == [f"agent-{number:02d}/1.0" for number in range(10)]
+        assert agents["other_clients"] == {"names": 2, "calls": 2}
+
+    def test_the_database_hands_over_the_named_clients_and_no_more(self, db_session):
+        """A caller chooses its name, and can send a new one with every call. What the review
+        holds in memory must not grow with the names."""
+        db_session.add_all(
+            AccessEvent(
+                occurred_at=MIDWEEK, kind=OTHER, method="GET", status_code=200, signed_in_by=KEY,
+                key_id=uuid4(), user_id=uuid4(), role=ROLE_MEMBER, client=f"name-{number:03d}/1.0",
+                purpose=BENCHMARK if number % 3 == 0 else None,
+            )
+            for number in range(300)
+        )
+        db_session.commit()
+
+        rows = _busiest_clients(db_session, WEEK, WEEK + timedelta(days=7))
+
+        assert sorted((row.grp, row.place) for row in rows) == sorted(
+            (group, place) for group in ("agents", "benchmark") for place in range(1, CLIENTS_NAMED + 1)
+        )
+        assert {row.grp: row.names for row in rows} == {"agents": 200, "benchmark": 100}
+        week = _this_week(db_session)
+        assert week["agents"]["other_clients"] == {"names": 190, "calls": 190}
+        assert week["benchmark"]["other_clients"] == {"names": 90, "calls": 90}
 
     def test_only_the_busiest_clients_are_named_and_the_rest_are_added_up(self, db_session):
         """A caller chooses the name it sends, so the names are not let grow the answer without end."""
@@ -331,9 +404,7 @@ class TestCalls:
         week = _this_week(db_session)
 
         assert (week["service_account"]["calls"], week["service_account"]["succeeded"]) == (5, 4)
-        assert week["service_account"]["by_client"] == [
-            {"client": "python-httpx/0.28.1", "calls": 5, "by_kind": {OTHER: 5}},
-        ]
+        assert week["service_account"]["by_client"] == [{"client": "python-httpx/0.28.1", "calls": 5}]
         assert week["agents"]["calls"] == 1
 
     def test_benchmark_runs_are_shown_apart(self, db_session):
@@ -374,12 +445,16 @@ class TestCalls:
 
 class TestTheTableOfOneWeeksCalls:
     def test_every_agent_row_of_the_plans_table_is_returned_in_its_order(self, db_session):
-        rows = _this_week(db_session)["rows"]
+        review = _review(db_session, weeks=2)
 
-        assert [(row["row"], row["label"]) for row in rows] == [(name, label) for name, label, _ in TABLE_ROWS]
-        assert len(rows) == 7
-        # A row with no calls is still returned, with none of its kinds.
-        assert [(row["calls"], row["kinds"]) for row in rows] == [(0, {})] * 7
+        # What the rows are is said once for the whole answer.
+        assert [(row["row"], row["label"], row["kinds"]) for row in review["table_rows"]] == [
+            (name, label, list(kinds)) for name, label, kinds in TABLE_ROWS
+        ]
+        assert len(review["table_rows"]) == 7
+        # Each week holds the calls in each row. A row with no calls is still there.
+        for week in review["weeks"]:
+            assert list(week["rows"].items()) == [(name, 0) for name, _, _ in TABLE_ROWS]
 
     def test_the_rows_and_their_kinds_are_the_plans(self):
         assert [(name, label, list(kinds)) for name, label, kinds in TABLE_ROWS] == [
@@ -443,7 +518,7 @@ class TestTheTableOfOneWeeksCalls:
 
         week = _this_week(db_session)
 
-        assert {row["row"]: row["calls"] for row in week["rows"]} == {
+        assert week["rows"] == {
             "waiting": 861,
             "writing": 420,
             "reading_documents_and_reports": 267,
@@ -454,12 +529,14 @@ class TestTheTableOfOneWeeksCalls:
         }
         assert week["agents"]["calls"] == 2016
         # A ledger search is in two rows, so the rows add up to that many more than the calls.
-        assert sum(row["calls"] for row in week["rows"]) == 2016 + 15
-        # Each row says which of its kinds were called; nobody read a document's content.
-        kinds = {row["row"]: row["kinds"] for row in week["rows"]}
-        assert kinds["reading_documents_and_reports"] == {"document_chunks": 132, "document": 76, "report": 59}
-        assert kinds["searching_and_asking"] == {"document_search": 26, "ask": 20, "ledger_search": 15}
-        assert kinds["little_used"] == {}
+        assert sum(week["rows"].values()) == 2016 + 15
+        # Which of a row's kinds were called is in the agents' calls by kind. Nobody read a
+        # document's content, and nobody used what the last row holds.
+        by_kind = week["agents"]["by_kind"]
+        assert [by_kind.get(kind) for kind in ("document_chunks", "document_content", "document", "report")] == [
+            132, None, 76, 59,
+        ]
+        assert not {"preflight", "saved_search", "relationship_graph", "librarian"} & set(by_kind)
 
 
 # --------------------------------------------------------------------------- mission waits
@@ -583,8 +660,9 @@ class TestResearchStarts:
         assert _this_week(db_session)["research_starts"] == {"mission_submits": 0, "evidence_sessions": 1, "total": 1}
 
     def test_a_session_begun_in_an_earlier_week_is_not_new(self, db_session, project):
-        _entry(db_session, project, "pricing", WEEK - timedelta(days=2))
-        _entry(db_session, project, "pricing", MIDWEEK)
+        agent = Agent()
+        _entry(db_session, project, "pricing", WEEK - timedelta(days=2), agent)
+        _entry(db_session, project, "pricing", MIDWEEK, agent)
 
         review = _review(db_session, weeks=2)
 
@@ -592,10 +670,11 @@ class TestResearchStarts:
 
     def test_a_session_begun_before_the_weeks_asked_for_is_not_new_in_them(self, db_session, project):
         """When a session began is read from the whole ledger, not from the weeks in the answer."""
-        _entry(db_session, project, "pricing", WEEK - timedelta(days=2))
-        _entry(db_session, project, "pricing", MIDWEEK)
-        _entry(db_session, project, "long-running", WEEK - timedelta(days=90))
-        _entry(db_session, project, "long-running", MIDWEEK + timedelta(hours=1))
+        agent = Agent()
+        _entry(db_session, project, "pricing", WEEK - timedelta(days=2), agent)
+        _entry(db_session, project, "pricing", MIDWEEK, agent)
+        _entry(db_session, project, "long-running", WEEK - timedelta(days=90), agent)
+        _entry(db_session, project, "long-running", MIDWEEK + timedelta(hours=1), agent)
 
         assert _this_week(db_session)["research_starts"]["evidence_sessions"] == 0
 
@@ -614,6 +693,27 @@ class TestResearchStarts:
 
         assert _this_week(db_session)["research_starts"]["evidence_sessions"] == 0
 
+    def test_an_entry_no_agent_captured_is_not_a_start_whatever_call_was_under_way(self, db_session, project):
+        """The entry's own record decides first. A capture call by the same writer at the
+        same moment does not make an agent's start of an entry that is not an agent's."""
+        person = _user(db_session, "person@example.com")
+        # A person writes in the web app while the package, set up with their token, captures.
+        _entry(
+            db_session, project, "written-in-the-web-app", MIDWEEK,
+            writer_kind=SIGNED_IN, writer_client=BROWSER, owner_id=person.id, counted=True,
+        )
+        # The worker was given a person's key, so its calls are counted as an agent's.
+        shared = Agent()
+        _entry(
+            db_session, project, f"deepsearch:{uuid4()}", MIDWEEK + timedelta(hours=1), shared,
+            origin="deepsearch-worker", counted=True,
+        )
+
+        week = _this_week(db_session)
+
+        assert week["agents"]["by_kind"] == {"evidence_capture": 2}
+        assert week["research_starts"]["evidence_sessions"] == 0
+
     def test_what_the_worker_delivers_is_not_a_second_start(self, db_session, project):
         """A mission's findings arrive written with the service key. The mission's submit is the start."""
         agent = Agent()
@@ -628,9 +728,160 @@ class TestResearchStarts:
         assert _this_week(db_session)["research_starts"] == {"mission_submits": 1, "evidence_sessions": 0, "total": 1}
 
     def test_a_package_set_up_with_a_signed_in_token_begins_a_session(self, db_session, project):
-        _entry(db_session, project, "token-session", MIDWEEK, writer_kind=SIGNED_IN, writer_client=PACKAGE)
+        person, another = _user(db_session, "token-user@example.com"), _user(db_session, "another@example.com")
+        _entry(
+            db_session, project, "token-session", MIDWEEK,
+            writer_kind=SIGNED_IN, writer_client=PACKAGE, owner_id=person.id,
+        )
+        # This entry's own call was not counted. Another person's call at that moment is not it.
+        _entry(
+            db_session, project, "not-theirs", MIDWEEK + timedelta(hours=1),
+            writer_kind=SIGNED_IN, writer_client=PACKAGE, owner_id=person.id, counted=False,
+        )
+        token_of_another = Agent(with_key=False)
+        token_of_another.user_id = another.id
+        _event(
+            db_session, "evidence_capture", MIDWEEK + timedelta(hours=1), token_of_another,
+            project_id=project.id, status_code=201, result_count=1, duration_ms=25,
+        )
 
         assert _this_week(db_session)["research_starts"]["evidence_sessions"] == 1
+
+    def test_a_token_session_whose_owner_is_gone_is_matched_by_the_call_alone(self, db_session, project):
+        """An entry keeps its owner only while the account exists. The count row keeps the user."""
+        token_user = Agent(with_key=False)
+        _event(db_session, "ask", MIDWEEK - timedelta(minutes=10), token_user, project_id=project.id)
+        _entry(
+            db_session, project, "owner-gone", MIDWEEK, token_user,
+            writer_kind=SIGNED_IN, writer_client=PACKAGE, owner_id=None,
+        )
+        # Who began it is read from the call, so what that user searched for before still counts.
+        assert _this_week(db_session)["recall_before_research"] == {"starts": 1, "preceded_by_recall": 1, "share": 1.0}
+        # A key's call is not a token's, whoever the owner was.
+        _entry(
+            db_session, project, "not-a-token", MIDWEEK + timedelta(hours=1),
+            writer_kind=SIGNED_IN, writer_client=PACKAGE, owner_id=None, counted=False,
+        )
+        _event(
+            db_session, "evidence_capture", MIDWEEK + timedelta(hours=1), Agent(),
+            project_id=project.id, status_code=201, result_count=1, duration_ms=25,
+        )
+
+        assert _this_week(db_session)["research_starts"]["evidence_sessions"] == 1
+
+    def test_a_session_is_a_start_only_when_the_call_that_began_it_was_counted(self, db_session, project):
+        """Both figures divide by research starts. A start the count never saw would be set
+        against recall calls it never saw either, and read as research begun without looking."""
+        agent = Agent()
+        _entry(db_session, project, "counted", MIDWEEK, agent)
+        _entry(db_session, project, "row-not-written", MIDWEEK + timedelta(hours=1), agent, counted=False)
+
+        assert _this_week(db_session)["research_starts"] == {"mission_submits": 0, "evidence_sessions": 1, "total": 1}
+
+    def test_a_session_begun_under_the_benchmark_label_is_not_a_start(self, db_session, project):
+        """A benchmark's submit is not a start, and neither is what a benchmark captures."""
+        _entry(db_session, project, "benchmark-run", MIDWEEK, purpose=BENCHMARK)
+
+        assert _this_week(db_session)["research_starts"]["evidence_sessions"] == 0
+
+    def test_only_the_call_that_wrote_the_entry_makes_its_session_a_start(self, db_session, project, other_project):
+        agent = Agent()
+        _entry(db_session, project, "pricing", MIDWEEK, agent, counted=False)
+        capture = {"project_id": project.id, "status_code": 201, "result_count": 1, "duration_ms": 40}
+
+        def sessions() -> int:
+            return _this_week(db_session)["research_starts"]["evidence_sessions"]
+
+        # None of these is the call that wrote it: another key's, on another project, one
+        # that failed, one that wrote nothing, a call of another kind, the worker's.
+        _event(db_session, "evidence_capture", MIDWEEK, Agent(), **capture)
+        _event(db_session, "evidence_capture", MIDWEEK, agent, **{**capture, "project_id": other_project.id})
+        _event(db_session, "evidence_capture", MIDWEEK, agent, **{**capture, "status_code": 500})
+        _event(db_session, "evidence_capture", MIDWEEK, agent, **{**capture, "result_count": 0})
+        _event(db_session, "evidence_capture", MIDWEEK, agent, **{**capture, "result_count": None})
+        _event(db_session, "session_note", MIDWEEK, agent, **capture)
+        service = Agent(role=ROLE_SERVICE)
+        service.key_id = agent.key_id
+        _event(db_session, "evidence_capture", MIDWEEK, service, **capture)
+        # Nor is one that had ended two minutes before, or one that arrived two minutes after.
+        _event(db_session, "evidence_capture", MIDWEEK - timedelta(minutes=2), agent, **capture)
+        _event(db_session, "evidence_capture", MIDWEEK + timedelta(minutes=2), agent, **capture)
+        assert sessions() == 0
+
+        _event(db_session, "evidence_capture", MIDWEEK - timedelta(milliseconds=30), agent, **capture)
+        assert sessions() == 1
+
+    def test_the_call_that_wrote_an_entry_is_one_under_way_when_it_was_written(self, db_session, project):
+        agent = Agent()
+        # A slow capture: it arrived ninety seconds before its entry was written, and was still going.
+        _entry(db_session, project, "slow", MIDWEEK, agent, arrived=MIDWEEK - timedelta(seconds=90), took_ms=95_000)
+        # This session's own row is missing. The same agent's capture five seconds earlier
+        # had ended, so it is not the call that wrote it, though another caller's slow
+        # capture, begun before that one, was still under way.
+        later = MIDWEEK + timedelta(hours=2)
+        _entry(db_session, project, "lost", later, agent, counted=False)
+        capture = {"project_id": project.id, "status_code": 201, "result_count": 1}
+        _event(db_session, "evidence_capture", later - timedelta(seconds=30), Agent(), duration_ms=60_000, **capture)
+        _event(db_session, "evidence_capture", later - timedelta(seconds=5), agent, duration_ms=40, **capture)
+
+        assert _this_week(db_session)["research_starts"]["evidence_sessions"] == 1
+
+    def test_an_entry_may_seem_to_be_written_a_moment_after_its_call_ended(self, db_session, project):
+        """The time a call took is kept in whole milliseconds, so its end is known only to
+        the millisecond before. A second is allowed, and no more."""
+        agent = Agent()
+        within = timedelta(milliseconds=25, microseconds=600)
+        _entry(db_session, project, "just-after", MIDWEEK, agent, arrived=MIDWEEK - within, took_ms=25)
+        over = timedelta(seconds=1, milliseconds=26)
+        later = MIDWEEK + timedelta(hours=1)
+        _entry(db_session, project, "too-long-after", later, agent, arrived=later - over, took_ms=25)
+
+        assert _this_week(db_session)["research_starts"]["evidence_sessions"] == 1
+
+    def test_a_session_begins_when_its_capture_call_arrived(self, db_session, project):
+        """A start is dated as a submitted mission is: at the arrival of the call that made it."""
+        # The call arrived in the last second of one week and wrote its entry in the first of the next.
+        _entry(
+            db_session, project, "late-sunday", WEEK + timedelta(milliseconds=300),
+            arrived=WEEK - timedelta(milliseconds=500), took_ms=1000,
+        )
+        # And one the other way round, at the end of the weeks asked for.
+        next_week = WEEK + timedelta(days=7)
+        _entry(
+            db_session, project, "next-sunday", next_week + timedelta(milliseconds=300),
+            arrived=next_week - timedelta(milliseconds=500), took_ms=1000,
+        )
+
+        review = _review(db_session, weeks=2)
+
+        assert [week["research_starts"]["evidence_sessions"] for week in review["weeks"]] == [1, 1]
+
+    def test_only_the_entries_sessions_began_with_are_read_however_many_they_hold(
+        self, db_session, project, other_project,
+    ):
+        """The ledger only grows. Finding where sessions began must not read every entry into memory."""
+        for number in range(40):
+            _entry(db_session, project, "long", MIDWEEK + timedelta(minutes=number), counted=False)
+        for _ in range(3):
+            _entry(db_session, project, "tied", MIDWEEK, counted=False)
+        _entry(db_session, other_project, "long", MIDWEEK + timedelta(minutes=7), counted=False)
+        _entry(db_session, project, "began-earlier", MIDWEEK - timedelta(days=30), counted=False)
+        _entry(db_session, project, "began-earlier", MIDWEEK, counted=False)
+        _entry(db_session, project, "began-later", MIDWEEK + timedelta(days=2), counted=False)
+
+        rows = _first_entries(db_session, MIDWEEK - timedelta(hours=1), MIDWEEK + timedelta(days=1))
+
+        # One entry of the forty, and the three that were written at the same moment.
+        assert sorted((row.project_id == project.id, row.session_key, row.created_at) for row in rows) == [
+            (False, "long", MIDWEEK + timedelta(minutes=7)),
+            (True, "long", MIDWEEK),
+            (True, "tied", MIDWEEK),
+            (True, "tied", MIDWEEK),
+            (True, "tied", MIDWEEK),
+        ]
+        # Both ends of the period are in it.
+        assert len(_first_entries(db_session, MIDWEEK, MIDWEEK)) == 4
+        assert _first_entries(db_session, MIDWEEK + timedelta(microseconds=1), MIDWEEK + timedelta(minutes=6)) == []
 
 
 # --------------------------------------------------------------------------- the two figures
@@ -669,6 +920,54 @@ class TestRecallBeforeResearch:
         _entry(db_session, project, "suppliers", MIDWEEK + timedelta(hours=3), agent)
 
         assert self._figure(db_session) == {"starts": 2, "preceded_by_recall": 1, "share": 0.5}
+
+    def test_the_hour_before_a_session_ends_when_its_capture_call_arrived(self, db_session, project):
+        """A search made while the capture was under way came after the start, not before it."""
+        agent = Agent()
+        _event(db_session, "ledger_search", MIDWEEK + timedelta(seconds=1), agent, project_id=project.id, result_count=1)
+        _entry(db_session, project, "pricing", MIDWEEK + timedelta(seconds=2), agent, arrived=MIDWEEK, took_ms=2500)
+
+        assert self._figure(db_session) == {"starts": 1, "preceded_by_recall": 0, "share": 0.0}
+
+    def test_each_start_is_judged_by_its_own_hour(self, db_session, project, other_project):
+        """Several starts by one caller, and recall calls between them."""
+        agent = Agent()
+        at = MIDWEEK
+        _event(db_session, "mission_submit", at, agent, project_id=project.id)
+        _event(db_session, "ask", at + timedelta(minutes=30), agent, project_id=project.id)
+        _event(db_session, "mission_submit", at + timedelta(minutes=45), agent, project_id=project.id)
+        _event(db_session, "mission_submit", at + timedelta(minutes=45), agent, project_id=other_project.id)
+        _event(db_session, "mission_submit", at + timedelta(minutes=90), agent, project_id=project.id)
+        _event(db_session, "mission_submit", at + timedelta(minutes=91), agent, project_id=project.id)
+
+        # The second is preceded, and the fourth, at the very end of the hour. Not the first,
+        # not the one on another project, and not the fifth, a minute past the hour.
+        assert self._figure(db_session) == {"starts": 5, "preceded_by_recall": 2, "share": 0.4}
+
+    def test_the_recall_calls_are_read_a_few_at_a_time_and_not_all_at_once(self, db_session, project):
+        """A caller can make any number of searches. The database is asked to hand them over
+        as they are read, so that the review does not hold them all."""
+        from sqlalchemy import event
+
+        agent = Agent()
+        _event(db_session, "ask", MIDWEEK - timedelta(minutes=10), agent, project_id=project.id)
+        _event(db_session, "mission_submit", MIDWEEK, agent, project_id=project.id)
+        streamed: list[str] = []
+
+        def seen(conn, cursor, statement, parameters, context, executemany):
+            if context.execution_options.get("stream_results"):
+                streamed.append(statement)
+
+        bind = db_session.get_bind()
+        event.listen(bind, "before_cursor_execute", seen)
+        try:
+            figure = self._figure(db_session)
+        finally:
+            event.remove(bind, "before_cursor_execute", seen)
+
+        assert figure == {"starts": 1, "preceded_by_recall": 1, "share": 1.0}
+        assert len(streamed) == 1
+        assert "access_events" in streamed[0] and "kind IN" in streamed[0]
 
     def test_the_hour_is_sixty_minutes_and_ends_at_the_start(self, db_session, project):
         early, on_time, late = Agent(), Agent(), Agent()
@@ -869,28 +1168,28 @@ class TestWeeksCountedOnlyInPart:
     """Counting began on a day, and rows go after 180. A week outside that is not a week of zeros."""
 
     def test_with_nothing_counted_no_week_is_counted_and_there_are_no_figures(self, db_session, project):
-        _entry(db_session, project, "pricing", MIDWEEK)
+        _entry(db_session, project, "pricing", MIDWEEK, counted=False)
 
         week = _this_week(db_session)
 
-        assert week["fully_counted"] is False
+        assert week["counted_from_start"] is False
         assert week["research_starts"] == {"mission_submits": 0, "evidence_sessions": 0, "total": 0}
         assert week["recall_before_research"] == {"starts": 0, "preceded_by_recall": 0, "share": None}
         assert week["ledger_recall_per_research_start"] == {
             "ledger_searches_with_results": 0, "research_starts": 0, "per_research_start": None,
         }
 
-    def test_a_week_is_fully_counted_when_counting_began_no_later_than_its_first_moment(self, db_session):
+    def test_a_week_is_counted_from_its_start_when_counting_began_no_later_than_its_first_moment(self, db_session):
         _event(db_session, OTHER, WEEK)
 
-        assert [week["fully_counted"] for week in _review(db_session, weeks=2)["weeks"]] == [False, True]
+        assert [week["counted_from_start"] for week in _review(db_session, weeks=2)["weeks"]] == [False, True]
 
-    def test_the_week_counting_began_in_is_not_fully_counted_and_the_next_one_is(self, db_session):
+    def test_the_week_counting_began_in_is_not_counted_from_its_start_and_the_next_one_is(self, db_session):
         _event(db_session, OTHER, WEEK + timedelta(microseconds=1))
 
         review = _review(db_session, weeks=3, now=NOW + timedelta(days=7))
 
-        assert [(week["start"], week["fully_counted"]) for week in review["weeks"]] == [
+        assert [(week["start"], week["counted_from_start"]) for week in review["weeks"]] == [
             ("2026-12-28", False),
             ("2027-01-04", False),
             ("2027-01-11", True),
@@ -902,19 +1201,37 @@ class TestWeeksCountedOnlyInPart:
 
         weeks = _review(db_session, weeks=26, now=sunday)["weeks"]
 
-        assert [week["fully_counted"] for week in weeks] == [False] + [True] * 25
+        assert [week["counted_from_start"] for week in weeks] == [False] + [True] * 25
+
+    def test_a_week_in_which_rows_were_lost_has_fewer_starts_and_not_a_lower_figure(self, db_session, project):
+        """The flag cannot see a gap in the middle. So nothing may be counted as a start
+        unless the count itself holds it: then a gap takes from both sides of each figure."""
+        _event(db_session, OTHER, COUNTING_BEGAN, Agent(role=ROLE_SERVICE, client="python-httpx/0.28.1"))
+        agent = Agent()
+        # The agent captured, searched and found, then began a second session. No row was written.
+        _entry(db_session, project, "first", MIDWEEK, agent, counted=False)
+        _entry(db_session, project, "second", MIDWEEK + timedelta(minutes=10), agent, counted=False)
+
+        week = _this_week(db_session)
+
+        assert week["counted_from_start"] is True
+        assert week["research_starts"] == {"mission_submits": 0, "evidence_sessions": 0, "total": 0}
+        assert week["recall_before_research"] == {"starts": 0, "preceded_by_recall": 0, "share": None}
+        assert week["ledger_recall_per_research_start"] == {
+            "ledger_searches_with_results": 0, "research_starts": 0, "per_research_start": None,
+        }
 
     def test_what_the_ledger_holds_from_before_counting_began_is_not_a_start(self, db_session, project):
         """The ledger is older than the count. A session from before it has no searches to be set against."""
         began = MIDWEEK
-        _entry(db_session, project, "before", began - timedelta(hours=3))
+        _entry(db_session, project, "before", began - timedelta(hours=3), counted=False)
         _event(db_session, OTHER, began)
         _entry(db_session, project, "at-that-moment", began)
         _entry(db_session, project, "after", began + timedelta(hours=2))
 
         week = _this_week(db_session)
 
-        assert week["fully_counted"] is False
+        assert week["counted_from_start"] is False
         assert week["research_starts"] == {"mission_submits": 0, "evidence_sessions": 2, "total": 2}
 
     def test_a_start_in_the_first_hour_of_counting_is_left_out_of_the_share(self, db_session, project):
@@ -948,10 +1265,12 @@ class TestTheRoute:
         assert response.status_code == 200
         assert response.headers["cache-control"] == "private, no-store"
         body = response.json()
-        assert set(body) == {"generated_at", "counted_since", "kept_days", "query_text_stored", "weeks"}
+        assert set(body) == {
+            "generated_at", "counted_since", "kept_days", "query_text_stored", "table_rows", "weeks",
+        }
         assert len(body["weeks"]) == 4
         assert set(body["weeks"][0]) == {
-            "start", "end", "complete", "fully_counted", "agents", "service_account", "benchmark", "rows",
+            "start", "end", "complete", "counted_from_start", "agents", "service_account", "benchmark", "rows",
             "mission_waits", "tokens", "research_starts", "recall_before_research",
             "ledger_recall_per_research_start",
         }
@@ -963,7 +1282,7 @@ class TestTheRoute:
 
         response = client.get(ROUTE, headers=_token(admin))
 
-        assert len(response.text) < 6000
+        assert len(response.text) < 5000
 
     @pytest.mark.parametrize("role", [ROLE_MEMBER, ROLE_VIEWER])
     def test_anyone_who_is_not_an_administrator_is_refused(self, client, db_session, role):
@@ -1049,12 +1368,11 @@ class TestTheRoute:
 
         week = client.get(ROUTE, headers=_token(admin), params={"weeks": 1}).json()["weeks"][0]
 
-        assert week["fully_counted"] is True
+        assert week["counted_from_start"] is True
         assert week["agents"]["calls"] == 4
         assert week["agents"]["by_kind"] == {"evidence_capture": 1, "ledger_search": 2, "ledger_list": 1}
-        assert week["agents"]["by_client"] == [
-            {"client": PACKAGE, "calls": 4, "by_kind": {"evidence_capture": 1, "ledger_list": 1, "ledger_search": 2}},
-        ]
+        assert week["agents"]["by_client"] == [{"client": PACKAGE, "calls": 4}]
+        assert week["rows"]["writing"] == 1 and week["rows"]["reading_the_ledger"] == 3
         assert week["research_starts"] == {"mission_submits": 0, "evidence_sessions": 1, "total": 1}
         assert week["ledger_recall_per_research_start"] == {
             "ledger_searches_with_results": 1, "research_starts": 1, "per_research_start": 1.0,
