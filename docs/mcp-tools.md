@@ -43,7 +43,8 @@ reused only when its API base matches `TRACELAB_API_URL`. Automation may set
 
 ## Tool surface
 
-Version 2.1.0 exposes nine action-clustered tools / 50 actions:
+The package source exposes nine action-clustered tools / 51 actions (the
+published 2.2 line has 50: `tracelab_home` `usage` ships in 3.0.0):
 
 | Tool | Actions |
 | --- | --- |
@@ -55,7 +56,7 @@ Version 2.1.0 exposes nine action-clustered tools / 50 actions:
 | `tracelab_mission` | `create`, `list`, `get`, `update` |
 | `tracelab_mission_execution` | `submit`, `status`, `preview`, `logs`, `events`, `cancel`, `promote_report` |
 | `tracelab_evidence` | `capture`, `note`, `list`, `search`, `promote`, `get` |
-| `tracelab_home` | `snapshot`, `favorites`, `activity`, `activity_summary` |
+| `tracelab_home` | `snapshot`, `favorites`, `activity`, `activity_summary`, `usage` |
 
 
 **2.2.0** carries Sprint 67's report origins and activity state. `tracelab_report.list` accepts an optional `origin` array (`mission`, `written`, `librarian`, `agent_brief`); omitting it keeps all reports. List/get return the stored origin and caller-scoped origin labels. Source records include readable names and links, with unavailable source identities redacted. The UI requests `["written", "librarian"]` by default. Home's recent reports and report activity exclude mission copies, whose missions already appear in activity.

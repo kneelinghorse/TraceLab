@@ -100,6 +100,10 @@ const activitySummary = { generated_at: activity.generated_at, completed_mission
 route('GET', '/graph/neighborhood', neighborhood);
 route('GET', '/activity', activity);
 route('GET', '/activity/summary', activitySummary);
+// S69-READS: the weekly review of the calls agents made. The API gives it to an administrator only.
+const usageWeek = { start: '2027-01-04', end: '2027-01-11', complete: false, counted_from_start: true, agents: { calls: 12, succeeded: 11, by_kind: { mission_status: 7, ledger_search: 5 }, by_client: [{ client: 'tracelab-mcp/3.0.0 (darwin)', calls: 12 }], other_clients: { names: 0, calls: 0 } }, rows: { waiting: 7, reading_the_ledger: 5, searching_and_asking: 5 }, mission_waits: { missions: 2, status_requests: 7, tool_calls: 4, tool_calls_per_mission: 2 }, recall_before_research: { starts: 2, preceded_by_recall: 1, share: 0.5 }, ledger_recall_per_research_start: { ledger_searches_with_results: 3, research_starts: 2, per_research_start: 1.5 } };
+const usageReview = { generated_at: '2027-01-06T15:30:00Z', counted_since: '2027-01-02T09:00:00Z', kept_days: 180, query_text_stored: false, table_rows: [{ row: 'waiting', label: 'Agents waiting', kinds: ['mission_status'] }], weeks: [usageWeek] };
+route('GET', '/admin/stats/usage-review', usageReview);
 route('POST', `/missions/${ids.mission}/promote-report`, { document_id: ids.document, document_name: markdown, status: 'completed', message: 'Promoted', chunk_count: 3 });
 route('POST', `/documents/${ids.document}/process`, { document_id: ids.document, status: 'processing', message: markdown });
 route('PUT', `/collections/${ids.collection}`, collection);
@@ -195,7 +199,7 @@ try {
   mission.expected_output_schema = outputDescriptor;
   preview.deliverable_schemas = [outputDescriptor];
   assert.equal(tools.length, 9);
-  assert.equal(tools.reduce((count, tool) => count + tool.inputSchema.properties.action.enum.length, 0), 50, 'MCP-6 action count (the 49 ACT-1 actions plus tracelab_search ask)');
+  assert.equal(tools.reduce((count, tool) => count + tool.inputSchema.properties.action.enum.length, 0), 51, 'S69-READS action count (the 50 MCP-6 actions plus tracelab_home usage)');
   await check('search', { action: 'knowledge', query: 'provenance' }, ['POST /retrieval/search'], { 'results.0.document_url': url('document') });
   await check('project', { action: 'list' }, ['GET /projects'], { 'projects.0.url': url('project') });
   await check('project', { action: 'create', name: 'Project' }, ['POST /projects'], { 'project.url': url('project') });
@@ -301,6 +305,9 @@ try {
   // ACT-1 (decision #459): recent-activity reads.
   await check('home', { action: 'activity', page: 2, page_size: 3 }, ['GET /activity'], { 'items.0.url': url('mission'), 'items.1.url': url('report'), 'items.2.url': `${web}/evidence?project_id=${ids.project}` }, value => { assert.equal(value.total, 83); assert.equal(value.new_total, 2); assert.equal(value.items[0].title, markdown); assert.equal(value.items[0].href, `/missions/${ids.mission}`); assert.equal(value.items[0].new, true); assert.equal(value.items[0].viewed, false); assert.equal(value.items[1].viewed, true); }, ['page=2&page_size=3']);
   await check('home', { action: 'activity_summary' }, ['GET /activity/summary'], {}, value => { assert.equal(value.new_total, 6); assert.equal(value.completed_missions_new, 1); assert.deepEqual(value.by_type, activitySummary.by_type); }, ['']);
+  // S69-READS: the usage review comes back with nothing added or left out, for the weeks and first day asked for.
+  await check('home', { action: 'usage' }, ['GET /admin/stats/usage-review'], {}, value => assert.deepEqual(value, usageReview), ['']);
+  await check('home', { action: 'usage', weeks: 2, start: '2027-01-02' }, ['GET /admin/stats/usage-review'], {}, value => assert.deepEqual(value, usageReview), ['weeks=2&start=2027-01-02']);
   // MCP-6: ask keeps the answer and each citation's href, and adds the chunk's browser url.
   await check('search', { action: 'ask', project_id: ids.project, question: 'What does the research say?', max_tokens: 600 }, ['POST /search/ask'], { 'citations.0.url': `${web}${askHref}`, project_url: url('project') }, value => { assert.deepEqual(calls.at(-1).body, { project_id: ids.project, question: 'What does the research say?', max_tokens: 600 }); assert.equal(value.answer, markdown); assert.equal(value.citations[0].href, askHref); assert.equal(value.no_evidence, false); }, ['']);
   assert.ok(calls.some(call => call.key === 'POST /documents/upload'), 'The upload, which builds its own headers, was exercised');

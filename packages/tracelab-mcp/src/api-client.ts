@@ -596,6 +596,46 @@ export interface ActivityPage {
 }
 export interface ActivitySummary { generated_at: string; new_total: number; by_type: Record<string, number>; completed_missions_new: number }
 export type MissionSort = 'created_desc' | 'created_asc' | 'updated_desc' | 'updated_asc';
+/** One group of counted calls in a week of the usage review. */
+export interface UsageCallGroup {
+  calls: number;
+  succeeded: number;
+  /** The kinds that were called. A kind nobody called is left out. */
+  by_kind: Record<string, number>;
+  /** The ten busiest clients. A name is what the API kept of the name the caller sent. */
+  by_client: { client: string | null; calls: number }[];
+  /** How many more client names there were, and the calls made under them. */
+  other_clients: { names: number; calls: number };
+}
+export interface UsageWeek {
+  start: string;
+  end: string;
+  complete: boolean;
+  /**
+   * False when counting began after the week did, or its oldest rows have gone: its calls
+   * and figures are then of a part of the week. True does not prove every call was counted.
+   */
+  counted_from_start: boolean;
+  agents: UsageCallGroup;
+  service_account: UsageCallGroup;
+  benchmark: UsageCallGroup;
+  /** The agents' calls in each row that `table_rows` defines, under the row's name. */
+  rows: Record<string, number>;
+  mission_waits: { missions: number; status_requests: number; tool_calls: number; tool_calls_per_mission: number | null };
+  tokens: { kind: string; records: number; total_tokens: number }[];
+  research_starts: { mission_submits: number; evidence_sessions: number; total: number };
+  recall_before_research: { starts: number; preceded_by_recall: number; share: number | null };
+  ledger_recall_per_research_start: { ledger_searches_with_results: number; research_starts: number; per_research_start: number | null };
+}
+export interface UsageReview {
+  generated_at: string;
+  counted_since: string | null;
+  kept_days: number;
+  query_text_stored: boolean;
+  /** The rows of the table of one week of calls, said once for every week. */
+  table_rows: { row: string; label: string; kinds: string[] }[];
+  weeks: UsageWeek[];
+}
 export interface HomeSnapshot {
   missions: { total: number; by_status: Record<string, number> };
   activity: ActivityPage;
@@ -780,6 +820,12 @@ export class TraceLabClient {
 
   async getActivitySummary(): Promise<ActivitySummary> {
     return this.request<ActivitySummary>('GET', '/api/v1/activity/summary');
+  }
+
+  /** The weekly review of the calls agents made. The API gives it to an administrator only. */
+  async getUsageReview(options: { weeks?: number; start?: string } = {}): Promise<UsageReview> {
+    const query = readQueryParams(options).toString();
+    return this.request<UsageReview>('GET', `/api/v1/admin/stats/usage-review${query ? `?${query}` : ''}`);
   }
 
   // Non-destructive actions on research objects (MCP-2). Each mirrors the
