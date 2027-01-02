@@ -40,6 +40,8 @@ export type APIKeyInfo = {
   key_prefix: string;
   created_at: string;
   last_used_at: string | null;
+  /** What the request that last used the key named itself as, e.g. "tracelab-mcp/2.2.2 (darwin)". */
+  last_client?: string | null;
   expires_at: string | null;
 };
 
