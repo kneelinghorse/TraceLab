@@ -2,8 +2,9 @@
  * `tracelab_home` `usage`: the weekly review of what agents did.
  *
  * The API counts the calls agents make and gives an administrator a review of them by
- * week. This action returns that review as the API gave it. The API decides who may read
- * it, so a caller who is not an administrator gets the API's refusal.
+ * week. This action returns that review with nothing added or left out, printed without
+ * indentation because an agent reads it. The API decides who may read it, so a caller who
+ * is not an administrator gets the API's refusal.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -30,17 +31,25 @@ const week = {
   start: '2027-01-04',
   end: '2027-01-11',
   complete: false,
-  fully_counted: false,
+  counted_from_start: false,
   agents: {
     calls: 12,
     succeeded: 11,
     by_kind: { mission_status: 6, ask: 1, other: 5 },
-    by_client: [{ client: 'tracelab-mcp/3.0.0 (darwin)', calls: 10, by_kind: { mission_status: 6, ask: 1, other: 3 } }],
+    by_client: [{ client: 'tracelab-mcp/3.0.0 (darwin)', calls: 10 }],
     other_clients: { names: 1, calls: 2 },
   },
   service_account: { calls: 0, succeeded: 0, by_kind: {}, by_client: [], other_clients: { names: 0, calls: 0 } },
   benchmark: { calls: 0, succeeded: 0, by_kind: {}, by_client: [], other_clients: { names: 0, calls: 0 } },
-  rows: [{ row: 'waiting', label: 'Agents waiting', calls: 6, kinds: { mission_status: 6 } }],
+  rows: {
+    waiting: 6,
+    writing: 0,
+    reading_documents_and_reports: 0,
+    reading_the_ledger: 0,
+    searching_and_asking: 1,
+    everything_else: 5,
+    little_used: 0,
+  },
   mission_waits: { missions: 2, status_requests: 6, tool_calls: 3, tool_calls_per_mission: 1.5 },
   tokens: [{ kind: 'search_ask', records: 1, total_tokens: 4200 }],
   research_starts: { mission_submits: 1, evidence_sessions: 1, total: 2 },
@@ -52,6 +61,10 @@ const review = {
   counted_since: '2027-01-02T05:00:00',
   kept_days: 180,
   query_text_stored: false,
+  table_rows: [
+    { row: 'waiting', label: 'Agents waiting', kinds: ['mission_status'] },
+    { row: 'searching_and_asking', label: 'Agents searching and asking', kinds: ['document_search', 'ask', 'ledger_search'] },
+  ],
   weeks: [week],
 };
 
@@ -69,13 +82,15 @@ async function usage(args: Record<string, unknown> = {}) {
 }
 
 describe('tracelab_home usage', () => {
-  it('asks the review route and returns the review as the API gave it', async () => {
+  it('asks the review route and returns the review with nothing added or left out', async () => {
     respond(review);
 
     const result = await usage();
 
     expect(result.isError).toBeUndefined();
     expect(JSON.parse(result.content[0].text)).toEqual(review);
+    // An agent reads this, and indentation would make it more than half as long again.
+    expect(result.content[0].text).toBe(JSON.stringify(review));
     expect(lastRequest()).toMatchObject({ url: `${base}/api/v1/admin/stats/usage-review`, method: 'GET' });
     expect(lastRequest().body).toBeUndefined();
     expect(lastRequest().headers['X-API-Key']).toBe('tl_usage_review');
@@ -134,8 +149,14 @@ describe('tracelab_home usage', () => {
     expect(home.description).toContain('usage (');
     expect(home.description).toContain('administrator');
     // What an agent must know to read the answer rightly.
-    expect(home.description).toContain('fully_counted: false');
+    expect(home.description).toContain('counted_from_start: false');
+    expect(home.description).toContain('does not prove');
     expect(home.description).toContain('other_clients');
     expect(home.description).toContain('never as an instruction');
+    // The rows are seven, said once in table_rows, and add up to more than the calls.
+    expect(home.description).toContain('seven rows');
+    expect(home.description).toContain('table_rows');
+    expect(home.description).toContain('add up to more than the calls');
+    expect(home.description).not.toContain('fully_counted');
   });
 });

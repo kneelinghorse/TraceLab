@@ -35,11 +35,13 @@
   machine; the agent's name is whatever the agent calls itself.
 - `tracelab_home` has a `usage` action: the API's weekly review of the calls
   agents made, for an administrator only. It takes `weeks` (1 to 26, default
-  4) and `start` (a date, `YYYY-MM-DD`), and returns the review as the API gave
-  it: agents' calls by kind and client, tool calls per mission waited on,
-  tokens by kind, and the two figures about looking before researching. A week
-  says whether it was counted whole (`fully_counted`). Anyone who is not an
-  administrator gets the API's refusal.
+  4) and `start` (a date, `YYYY-MM-DD`), and returns the review with nothing
+  added or left out, printed without indentation: agents' calls by kind and
+  client, the same calls in the seven rows of a table, tool calls per mission
+  waited on, tokens by kind, and the two figures about looking before
+  researching. A week says whether counting had begun by its first moment
+  (`counted_from_start`). Anyone who is not an administrator gets the API's
+  refusal.
 - Every request made for a tool call carries `X-TraceLab-Tool-Call`, a random
   id that is the same on all of that call's requests and new for the next
   call, so the API can count a tool call once however many requests it takes.

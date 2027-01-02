@@ -602,8 +602,8 @@ export interface UsageCallGroup {
   succeeded: number;
   /** The kinds that were called. A kind nobody called is left out. */
   by_kind: Record<string, number>;
-  /** The ten busiest clients. A name is whatever the caller sent. */
-  by_client: { client: string | null; calls: number; by_kind: Record<string, number> }[];
+  /** The ten busiest clients. A name is what the API kept of the name the caller sent. */
+  by_client: { client: string | null; calls: number }[];
   /** How many more client names there were, and the calls made under them. */
   other_clients: { names: number; calls: number };
 }
@@ -611,12 +611,16 @@ export interface UsageWeek {
   start: string;
   end: string;
   complete: boolean;
-  /** False when calls were not counted for the whole week; its numbers are then of the part that was. */
-  fully_counted: boolean;
+  /**
+   * False when counting began after the week did, or its oldest rows have gone: its calls
+   * and figures are then of a part of the week. True does not prove every call was counted.
+   */
+  counted_from_start: boolean;
   agents: UsageCallGroup;
   service_account: UsageCallGroup;
   benchmark: UsageCallGroup;
-  rows: { row: string; label: string; calls: number; kinds: Record<string, number> }[];
+  /** The agents' calls in each row that `table_rows` defines, under the row's name. */
+  rows: Record<string, number>;
   mission_waits: { missions: number; status_requests: number; tool_calls: number; tool_calls_per_mission: number | null };
   tokens: { kind: string; records: number; total_tokens: number }[];
   research_starts: { mission_submits: number; evidence_sessions: number; total: number };
@@ -628,6 +632,8 @@ export interface UsageReview {
   counted_since: string | null;
   kept_days: number;
   query_text_stored: boolean;
+  /** The rows of the table of one week of calls, said once for every week. */
+  table_rows: { row: string; label: string; kinds: string[] }[];
   weeks: UsageWeek[];
 }
 export interface HomeSnapshot {
