@@ -8,6 +8,7 @@ import { readPackageVersion } from './auth/device-code.js';
 import {
   buildClientString,
   CLIENT_STRING,
+  hostAgentToken,
   PACKAGE_VERSION,
   versionFromManifest,
   versionFromManifestFile,
@@ -59,6 +60,87 @@ describe('the client string', () => {
     } finally {
       hostname.mockRestore();
     }
+  });
+});
+
+describe('the host agent\'s name', () => {
+  // The MCP handshake tells this server who is calling it. From 3.0.0 that name follows the
+  // package's own, so the server's record can tell one agent from another on the same key.
+  it('follows the package and the platform', () => {
+    expect(buildClientString('3.0.0', 'darwin', { name: 'claude-code', version: '2.1.0' })).toBe(
+      'tracelab-mcp/3.0.0 (darwin) claude-code/2.1.0'
+    );
+  });
+
+  it('is left out when no host is known', () => {
+    expect(buildClientString('3.0.0', 'darwin', undefined)).toBe('tracelab-mcp/3.0.0 (darwin)');
+    expect(buildClientString('3.0.0', 'darwin', null)).toBe('tracelab-mcp/3.0.0 (darwin)');
+  });
+
+  it('stands alone when the host gives no version', () => {
+    expect(hostAgentToken({ name: 'claude-code' })).toBe('claude-code');
+    expect(hostAgentToken({ name: 'claude-code', version: '' })).toBe('claude-code');
+    expect(hostAgentToken({ name: 'claude-code', version: 7 })).toBe('claude-code');
+  });
+
+  it('keeps letters, digits, dot, dash and underscore, and turns anything else into one dash', () => {
+    expect(hostAgentToken({ name: 'Claude Code (beta)', version: '2.1.0 build#7' })).toBe(
+      'Claude-Code-beta/2.1.0-build-7'
+    );
+    expect(hostAgentToken({ name: 'agent_one.v2', version: '1.0.0-rc.1+sha.abc' })).toBe(
+      'agent_one.v2/1.0.0-rc.1+sha.abc'
+    );
+  });
+
+  it('leaves one dash where several would meet, and none at either end', () => {
+    // A name that already has dashes beside the characters that are replaced.
+    expect(hostAgentToken({ name: 'Visual Studio Code - Insiders', version: '1.96 -- nightly' })).toBe(
+      'Visual-Studio-Code-Insiders/1.96-nightly'
+    );
+    expect(hostAgentToken({ name: '@scope/agent', version: ' 1.0' })).toBe('scope-agent/1.0');
+    expect(hostAgentToken({ name: 'agent (beta)', version: '2.0 ' })).toBe('agent-beta/2.0');
+  });
+
+  it('is cleaned before it is cut, so what cannot be sent does not use up the length', () => {
+    expect(hostAgentToken({ name: `${'!'.repeat(50)}agent`, version: `${' '.repeat(30)}7.1` })).toBe('agent/7.1');
+  });
+
+  it('keeps only unaccented Latin letters', () => {
+    expect(hostAgentToken({ name: 'Ünïcödé', version: '1.0' })).toBe('n-c-d/1.0');
+    expect(hostAgentToken({ name: '代理', version: '1.0' })).toBeNull();
+  });
+
+  it('cannot carry a line break, a slash or a header of its own into the request', () => {
+    const token = hostAgentToken({ name: 'evil\r\nX-API-Key: stolen', version: '1/../2\n' });
+    expect(token).toBe('evil-X-API-Key-stolen/1-..-2');
+    expect(token).not.toMatch(/[\r\n:]/);
+    // Exactly one slash: the one between the name and the version.
+    expect(token!.split('/')).toHaveLength(2);
+  });
+
+  it('is cut to a length that fits a header comfortably', () => {
+    const token = hostAgentToken({ name: 'n'.repeat(200), version: '9'.repeat(200) })!;
+    const [name, version] = token.split('/');
+    expect(name).toBe('n'.repeat(40));
+    expect(version).toBe('9'.repeat(24));
+  });
+
+  it('is left out when nothing usable remains of the name', () => {
+    for (const name of ['', '   ', '!!!', '\u{1F4A5}', '---', '...', '_', '-._-']) {
+      expect(hostAgentToken({ name, version: '1.0' })).toBeNull();
+    }
+  });
+
+  it('is left out when the host is not an object with a name in words', () => {
+    for (const host of [null, undefined, 'claude-code', 42, [], {}, { name: 42 }, { name: null }, { version: '1.0' }]) {
+      expect(hostAgentToken(host)).toBeNull();
+    }
+  });
+
+  it('never makes the whole string longer than the API keeps', () => {
+    // The API stores 200 characters of the header (CLIENT_MAX_LENGTH in app/core/attribution.py).
+    const longest = buildClientString('3.0.0-rc.1', 'darwin', { name: 'n'.repeat(200), version: '9'.repeat(200) });
+    expect(longest.length).toBeLessThanOrEqual(200);
   });
 });
 

@@ -5,7 +5,8 @@
  * Supports both JWT token and API key authentication.
  */
 
-import { CLIENT_STRING } from './client-string.js';
+import { currentClientString } from './client-string.js';
+import { currentToolCall, TOOL_CALL_HEADER } from './tool-call.js';
 
 export interface TraceLabConfig {
   baseUrl: string;
@@ -640,20 +641,35 @@ function readQueryParams(options: object): URLSearchParams {
 
 export class TraceLabClient {
   private baseUrl: string;
-  private headers: Record<string, string>;
+  /** The credential's header, if there is a credential. Everything else is set per request. */
+  private credential: Record<string, string> = {};
 
   constructor(config: TraceLabConfig) {
     this.baseUrl = config.baseUrl.replace(/\/$/, '');
-    this.headers = {
-      'Content-Type': 'application/json',
-      'User-Agent': CLIENT_STRING,
-    };
 
     if (config.token) {
-      this.headers['Authorization'] = `Bearer ${config.token}`;
+      this.credential['Authorization'] = `Bearer ${config.token}`;
     } else if (config.apiKey) {
-      this.headers['X-API-Key'] = config.apiKey;
+      this.credential['X-API-Key'] = config.apiKey;
     }
+  }
+
+  /**
+   * The headers of one request: who is calling and, inside a tool call, which one.
+   *
+   * They are built for each request because both can change after this client is made:
+   * the host agent is known only once the MCP handshake is over, and each tool call has
+   * its own id. An upload passes `json: false` and leaves the content type to fetch,
+   * which adds the multipart boundary.
+   */
+  private headersFor({ json }: { json: boolean }): Record<string, string> {
+    const headers: Record<string, string> = {};
+    if (json) headers['Content-Type'] = 'application/json';
+    headers['User-Agent'] = currentClientString();
+    Object.assign(headers, this.credential);
+    const toolCall = currentToolCall();
+    if (toolCall) headers[TOOL_CALL_HEADER] = toolCall;
+    return headers;
   }
 
   private async request<T>(
@@ -666,7 +682,7 @@ export class TraceLabClient {
 
     const options: RequestInit = {
       method,
-      headers: this.headers,
+      headers: this.headersFor({ json: true }),
     };
 
     if (body) {
@@ -953,18 +969,10 @@ export class TraceLabClient {
     const formData = new FormData();
     formData.append('file', blob, data.name);
 
-    // Build headers without Content-Type (browser sets it with boundary)
-    const headers: Record<string, string> = { 'User-Agent': this.headers['User-Agent'] };
-    if (this.headers['Authorization']) {
-      headers['Authorization'] = this.headers['Authorization'];
-    }
-    if (this.headers['X-API-Key']) {
-      headers['X-API-Key'] = this.headers['X-API-Key'];
-    }
-
+    // No content type here: fetch sets it, with the multipart boundary.
     const response = await fetch(url, {
       method: 'POST',
-      headers,
+      headers: this.headersFor({ json: false }),
       body: formData,
     });
 

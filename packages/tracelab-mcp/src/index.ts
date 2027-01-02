@@ -46,6 +46,8 @@ import {
 } from './api-client.js';
 import { CredentialStore, type StoredCredential } from './auth/credential-store.js';
 import { canonicalFrontendOrigin, canonicalLink } from './canonical-link.js';
+import { noteHostAgent } from './client-string.js';
+import { asToolCall } from './tool-call.js';
 import {
   DeviceCodeError,
   runDeviceCodeFlow,
@@ -2835,36 +2837,17 @@ async function resolveAuthConfig(
   return { baseUrl, apiKey: token.accessToken };
 }
 
-// Create and run the server
-async function main() {
-  canonicalFrontendOrigin();
-  const config = await resolveAuthConfig();
-  client = new TraceLabClient(config);
-
-  const server = new Server(
-    {
-      name: 'tracelab-mcp',
-      // Single source of truth: package.json, read at runtime via the same
-      // helper the device-code User-Agent uses. A hardcoded literal here
-      // went stale at 1.0.1 (serverInfo kept reporting 1.0.0).
-      version: await readPackageVersion(),
-    },
-    {
-      capabilities: {
-        tools: {},
-      },
-    }
-  );
-
-  // Handle list tools request
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: TOOLS,
-  }));
-
-  // Handle tool calls
-  server.setRequestHandler(CallToolRequestSchema, async (request) => {
-    const { name, arguments: args } = request.params;
-
+/**
+ * Answers one tool call.
+ *
+ * Everything the call asks of the API carries one id (see tool-call.ts), so the API can
+ * count the call once however many requests it takes.
+ */
+export function callTool(
+  name: string,
+  args: unknown
+): Promise<{ content: { type: string; text: string }[]; isError?: boolean }> {
+  return asToolCall(async () => {
     try {
       // T41.7 + LEDGER-1: 8 cluster tools. Each cluster dispatches by `action`
       // internally (see handleTracelab* functions above). Hard-cut from
@@ -2941,6 +2924,40 @@ async function main() {
         isError: true,
       };
     }
+  });
+}
+
+// Create and run the server
+async function main() {
+  canonicalFrontendOrigin();
+  const config = await resolveAuthConfig();
+  client = new TraceLabClient(config);
+
+  const server = new Server(
+    {
+      name: 'tracelab-mcp',
+      // Single source of truth: package.json, read at runtime via the same
+      // helper the device-code User-Agent uses. A hardcoded literal here
+      // went stale at 1.0.1 (serverInfo kept reporting 1.0.0).
+      version: await readPackageVersion(),
+    },
+    {
+      capabilities: {
+        tools: {},
+      },
+    }
+  );
+
+  // Handle list tools request
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({
+    tools: TOOLS,
+  }));
+
+  // Handle tool calls
+  server.setRequestHandler(CallToolRequestSchema, async (request) => {
+    // The handshake is over by the time a tool is called, so the host agent has a name.
+    noteHostAgent(server.getClientVersion());
+    return callTool(request.params.name, request.params.arguments);
   });
 
   // Run with stdio transport
