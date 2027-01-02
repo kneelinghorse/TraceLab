@@ -336,3 +336,35 @@ def test_collection_permission_is_refreshed_after_provider_returns(reviewed_repo
     assert draft(client, project, sources).status_code == 403
     assert db_session.query(UsageRecord).count() == 1
     assert db_session.query(Report).count() == 0
+
+
+def test_the_saved_report_records_who_asked_for_it(reviewed_report, db_session, monkeypatch):
+    """With access rules on, the Librarian reads the caller again from the database.
+
+    That fresh copy of the caller carries no key, so the record is taken from the request before it.
+    """
+    from app.core.security import generate_api_key, get_key_prefix, hash_api_key
+    from app.models.api_key import APIKey
+    from app.models.user import User
+
+    client, _, project, _, _ = reviewed_report
+    plain = generate_api_key()
+    key = APIKey(
+        user_id=db_session.query(User).first().id, name="Research agent",
+        key_hash=hash_api_key(plain), key_prefix=get_key_prefix(plain),
+    )
+    db_session.add(key)
+    db_session.commit()
+    client.headers.update({"X-API-Key": plain, "User-Agent": "tracelab-mcp/2.2.2 (darwin)"})
+    preview = draft(client, project)
+    assert preview.status_code == 200, preview.text
+    monkeypatch.setattr(settings, "rbac_enabled", True)
+
+    saved = accept(client, project, preview.json())
+
+    assert saved.status_code == 200, saved.text
+    db_session.expire_all()
+    row = db_session.query(Report).one()
+    assert (row.writer_kind, row.writer_key_id, row.writer_key_name, row.writer_client) == (
+        "key", key.id, "Research agent", "tracelab-mcp/2.2.2 (darwin)",
+    )

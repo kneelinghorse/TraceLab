@@ -15,6 +15,7 @@ from fastapi import status as http_status
 from sqlalchemy.orm import Session
 
 from app.api.v1.missions import _to_response
+from app.core.attribution import Writer
 from app.core.authorization import authorize_or_403, is_service_principal
 from app.core.database import get_db
 from app.core.security import AuthenticatedUser, require_authenticated_user
@@ -201,7 +202,7 @@ def librarian_create_mission(
     _require_human(current_user)
     project = _load_project(db, current_user, payload.project_id, "create")
     try:
-        mission, created = service.create_mission(db, project, payload.draft)
+        mission, created = service.create_mission(db, project, payload.draft, writer=Writer.of(current_user))
     except LibrarianConflict as exc:
         raise HTTPException(status_code=http_status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     except MissionValidationError as exc:
@@ -396,7 +397,7 @@ def librarian_report_accept(
     _require_human(current_user)
     project = _load_project(db, current_user, payload.project_id, "create")
     try:
-        return accept_report(db, current_user, project, payload)
+        return accept_report(db, current_user, project, payload, writer=Writer.of(current_user))
     except LibrarianConflict as exc:
         raise HTTPException(409, detail=str(exc)) from exc
     except LibrarianDraftError as exc:

@@ -65,6 +65,7 @@ def test_gates_block_completion_until_traceability_ok(db_session, project):
         db_session,
         project_id=project.id,
         draft=draft,
+        writer=None,
     )
 
     assert mission.status in {"in_progress", "draft"}
@@ -101,6 +102,7 @@ def test_explicit_complete_request_raises_when_gates_fail(db_session, project):
         db_session,
         project_id=project.id,
         draft=draft,
+        writer=None,
     )
 
     with pytest.raises(MissionProtocolServiceError):

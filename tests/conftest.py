@@ -262,8 +262,18 @@ def get_seed_user_email() -> str:
 
 
 @pytest.fixture(scope="session")
-def auth_headers():
-    """Provide Authorization header for API tests."""
+def _auth_token():
+    """One signed-in token for the whole run."""
     credentials = get_configured_credentials()
-    token = issue_token_response(credentials)["access_token"]
-    return {"Authorization": f"Bearer {token}"}
+    return issue_token_response(credentials)["access_token"]
+
+
+@pytest.fixture
+def auth_headers(_auth_token):
+    """Provide Authorization header for API tests.
+
+    Each test gets its own dict. When this was one dict for the whole run, a test that
+    gave it to ``TestClient(app, headers=...)`` changed it for every later test:
+    Starlette adds a default ``user-agent`` to the dict it is handed.
+    """
+    return {"Authorization": f"Bearer {_auth_token}"}

@@ -117,6 +117,7 @@ def _capture_entry(db_session, project, claim="Three interviews mention onboardi
         ),
         owner_id=owner.id,
         workspace_id=None,
+        writer=None,
     )
     db_session.commit()
     return entries[0]
@@ -381,6 +382,34 @@ class TestCreate:
         from app.models.mission import Mission
 
         assert db_session.query(Mission).filter(Mission.project_id == project.id).count() == 0
+
+    def test_the_created_mission_records_who_asked_for_it(self, librarian, db_session, project):
+        """The Librarian is named as the author; the row still says which key and client made the call."""
+        from app.core.security import generate_api_key, get_key_prefix, hash_api_key
+        from app.models.api_key import APIKey
+        from app.models.mission import Mission
+
+        librarian()
+        plain = generate_api_key()
+        key = APIKey(
+            user_id=_seed_user(db_session).id, name="Research agent",
+            key_hash=hash_api_key(plain), key_prefix=get_key_prefix(plain),
+        )
+        db_session.add(key)
+        db_session.commit()
+
+        created = TestClient(app).post(
+            "/api/v1/librarian/missions",
+            json={"project_id": str(project.id), "draft": VALID_DRAFT},
+            headers={"X-API-Key": plain, "User-Agent": "tracelab-mcp/2.2.2 (darwin)"},
+        )
+
+        assert created.status_code == 201, created.text
+        mission = db_session.query(Mission).filter(Mission.mission_id == VALID_DRAFT["mission_id"]).one()
+        assert (mission.writer_kind, mission.writer_key_id, mission.writer_key_name, mission.writer_client) == (
+            "key", key.id, "Research agent", "tracelab-mcp/2.2.2 (darwin)",
+        )
+        assert mission.created_by == "librarian"
 
     def test_creates_a_pristine_librarian_marked_draft_idempotently(self, librarian, project, auth_headers):
         librarian()

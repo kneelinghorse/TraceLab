@@ -36,6 +36,7 @@ from typing import Any
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
+from app.core.attribution import Writer
 from app.core.authorization import accessible_project_ids
 from app.core.security import AuthenticatedUser
 from app.models.evidence_ledger import LedgerEntry
@@ -652,7 +653,9 @@ class LibrarianService:
 
     # ----------------------------------------------------------------- stage C: create
 
-    def create_mission(self, db: Session, project: Project, draft: MissionDraft) -> tuple[Mission, bool]:
+    def create_mission(
+        self, db: Session, project: Project, draft: MissionDraft, *, writer: Writer | None,
+    ) -> tuple[Mission, bool]:
         """Create the draft as a pristine ``draft`` mission. Idempotent on mission_id.
 
         Decision #517's operational warning: framework replay can re-execute a
@@ -674,7 +677,7 @@ class LibrarianService:
             status="draft",
             created_by=LIBRARIAN_AUTHOR,
         )
-        return self._missions.create_mission(db, data), True
+        return self._missions.create_mission(db, data, writer=writer), True
 
     # ----------------------------------------------------------------- bookkeeping
 

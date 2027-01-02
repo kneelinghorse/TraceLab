@@ -18,6 +18,7 @@ from fastapi import status as http_status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from app.core.attribution import Writer
 from app.core.authorization import (
     accessible_filter,
     authorize_or_403,
@@ -564,7 +565,9 @@ def create_mission(
     """
     _load_project_for_authoring(db, current_user, data.project_id)
     try:
-        mission = _service.create_mission(db, data)
+        mission = _service.create_mission(
+            db, data, writer=Writer.of(current_user), author=current_user.display_name,
+        )
         return _to_response(mission)
     except MissionValidationError as exc:
         raise HTTPException(
@@ -612,7 +615,9 @@ def create_and_submit_mission(
     """Create a mission and immediately queue it for DeepSearch execution."""
     _load_project_for_authoring(db, current_user, data.project_id)
     try:
-        mission = _service.create_mission(db, data)
+        mission = _service.create_mission(
+            db, data, writer=Writer.of(current_user), author=current_user.display_name,
+        )
         submit_response = _submit_existing_mission(db=db, mission=mission, submitted_by=current_user.user_id)
         submit_response.message = (
             f"Mission created and {submit_response.message.lower()}"
@@ -839,6 +844,7 @@ def export_mission(
 )
 def import_mission(
     payload: dict[str, Any],
+    current_user: AuthenticatedUser = Depends(require_authenticated_user),
     db: Session = Depends(get_db),
 ):
     """Import a mission from a YAML payload."""
@@ -861,6 +867,8 @@ def import_mission(
             project_id=UUID(project_id),
             yaml_text=yaml_text,
             promote_to_complete=promote,
+            writer=Writer.of(current_user),
+            author=current_user.display_name,
         )
         return {"mission": _to_response(mission).model_dump(mode="json")}
     except Exception as exc:
@@ -1065,7 +1073,7 @@ def promote_mission_report(
                 db.query(Report).filter(Report.id == mission.result_report_id).first()
             )
             if report:
-                document = promotion_service.promote_report(db, mission, report)
+                document = promotion_service.promote_report(db, mission, report, writer=Writer.of(user))
                 logger.info(
                     "Promoted report %s from mission %s to document %s",
                     report.id,
@@ -1079,10 +1087,10 @@ def promote_mission_report(
                     mission.result_report_id,
                     mission.mission_id,
                 )
-                document = promotion_service.promote_markdown(db, mission)
+                document = promotion_service.promote_markdown(db, mission, writer=Writer.of(user))
         else:
             # No report, promote directly from markdown
-            document = promotion_service.promote_markdown(db, mission)
+            document = promotion_service.promote_markdown(db, mission, writer=Writer.of(user))
             logger.info(
                 "Promoted result_markdown from mission %s to document %s",
                 mission.mission_id,
@@ -1230,6 +1238,7 @@ def capture_mission_evidence(
             db,
             mission_id,
             payload.deepsearch_job_id,
+            writer=Writer.of(user),
         )
     except DeepSearchEvidenceNotFoundError as exc:
         raise HTTPException(

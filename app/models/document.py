@@ -21,11 +21,11 @@ from sqlalchemy import (
 from sqlalchemy.orm import relationship
 
 from app.core.database import Base
-from app.models.mixins import SoftDeleteMixin
+from app.models.mixins import SoftDeleteMixin, WriterMixin
 from app.models.types import GUID
 
 
-class Document(Base, SoftDeleteMixin):
+class Document(Base, SoftDeleteMixin, WriterMixin):
     """Document entity representing uploaded research documents.
 
     Supports soft delete via SoftDeleteMixin - records are not permanently

@@ -134,7 +134,7 @@ class TestReportPromotionService:
 
         service = ReportPromotionService()
         with pytest.raises(ReportPromotionError, match="no content"):
-            service.promote_report(db_session, mission, report)
+            service.promote_report(db_session, mission, report, writer=None)
 
     def test_promote_report_no_project_fails(self, db_session):
         """Promoting report from mission without project fails."""
@@ -155,7 +155,7 @@ class TestReportPromotionService:
 
         service = ReportPromotionService()
         with pytest.raises(ReportPromotionError, match="no project_id"):
-            service.promote_report(db_session, mission, report)
+            service.promote_report(db_session, mission, report, writer=None)
 
     def test_promote_report_already_promoted_fails(self, db_session):
         """Promoting already-promoted report fails with 409."""
@@ -187,7 +187,7 @@ class TestReportPromotionService:
 
         service = ReportPromotionService()
         with pytest.raises(ReportAlreadyPromotedError, match="already been promoted"):
-            service.promote_report(db_session, mission, report)
+            service.promote_report(db_session, mission, report, writer=None)
 
     @patch("app.services.report_promotion.DocumentIngestionService")
     def test_promote_report_success(self, mock_ingestion_class, db_session):
@@ -211,7 +211,7 @@ class TestReportPromotionService:
         )
 
         service = ReportPromotionService()
-        document = service.promote_report(db_session, mission, report)
+        document = service.promote_report(db_session, mission, report, writer=None)
 
         assert document is not None
         assert document.project_id == project.id

@@ -22,6 +22,7 @@ from fastapi import (
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session, load_only
 
+from app.core.attribution import Writer, written_by
 from app.core.authorization import accessible_filter, authorize_or_403
 from app.core.database import get_db
 from app.core.security import AuthenticatedUser, require_authenticated_user
@@ -232,6 +233,7 @@ async def upload_document(
         chunked=False,
         embedded=False,
         validation_status="pending",
+        **written_by(Writer.of(user)),
     )
     db.add(document)
     db.commit()

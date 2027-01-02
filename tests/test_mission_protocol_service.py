@@ -121,6 +121,7 @@ def test_create_mission_uses_progress_metrics(db_session, project):
         db_session,
         project_id=project.id,
         draft=draft,
+        writer=None,
     )
     assert mission.status == "completed"
     exec_meta = mission.execution_metadata or {}
@@ -141,6 +142,7 @@ def test_update_mission_promotes_status_when_ready(db_session, project):
         db_session,
         project_id=project.id,
         draft=draft,
+        writer=None,
     )
     assert mission.status in {"draft", "in_progress"}
 
@@ -205,6 +207,7 @@ def test_import_and_export_yaml_round_trip(db_session, project):
         db_session,
         project_id=project.id,
         yaml_text=yaml_text,
+        writer=None,
     )
     exported = service.export_mission_yaml(db_session, mission.id)
     assert "mission_id: B3.2-import" in exported

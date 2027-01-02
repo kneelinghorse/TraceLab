@@ -28,7 +28,9 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import relationship
 
+from app.core.attribution import Writer, written_by
 from app.core.database import Base
+from app.models.mixins import WriterMixin
 from app.models.types import GUID, CrossDBJSON
 
 # Valid mission statuses
@@ -48,7 +50,7 @@ MISSION_STATUSES = frozenset(
 )
 
 
-class Mission(Base):
+class Mission(Base, WriterMixin):
     """Mission entity for DeepSearch integration and Mission Protocol workflows.
 
     A Mission represents a research task that can be executed by DeepSearch
@@ -448,8 +450,13 @@ class Mission(Base):
         protocol: dict[str, Any],
         project_id: uuid.UUID | None = None,
         created_by: str | None = None,
+        *,
+        writer: Writer | None,
     ) -> Mission:
-        """Create a Mission from a Mission Protocol definition."""
+        """Create a Mission from a Mission Protocol definition.
+
+        ``writer`` says how the row is being written; ``None`` means it is not known.
+        """
         return cls(
             project_id=project_id,
             mission_id=protocol["mission_id"],
@@ -474,4 +481,5 @@ class Mission(Base):
             min_loops=protocol.get("min_loops"),
             constraints=protocol.get("constraints"),
             created_by=created_by,
+            **written_by(writer),
         )

@@ -399,8 +399,11 @@ function APIKeysSection() {
                     Created {formatDistanceToNow(parseApiTimestamp(key.created_at), { addSuffix: true })}
                   </span>
                   {key.last_used_at && (
-                    <span className="text-xs text-muted">
+                    <span className="min-w-0 text-xs text-muted">
                       Last used {formatDistanceToNow(parseApiTimestamp(key.last_used_at), { addSuffix: true })}
+                      {key.last_client && (
+                        <> by <code className="font-mono [overflow-wrap:anywhere]">{key.last_client}</code></>
+                      )}
                     </span>
                   )}
                 </div>

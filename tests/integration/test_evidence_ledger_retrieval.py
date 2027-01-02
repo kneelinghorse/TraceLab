@@ -134,6 +134,7 @@ def test_postgres_search_stems_ranks_and_retrieves_across_sessions(pg_engine) ->
             ),
             owner_id=owner_id,
             workspace_id=workspace_id,
+            writer=None,
         )
         service.capture(
             db,
@@ -145,6 +146,7 @@ def test_postgres_search_stems_ranks_and_retrieves_across_sessions(pg_engine) ->
             ),
             owner_id=owner_id,
             workspace_id=workspace_id,
+            writer=None,
         )
         service.capture(
             db,
@@ -156,6 +158,7 @@ def test_postgres_search_stems_ranks_and_retrieves_across_sessions(pg_engine) ->
             ),
             owner_id=owner_id,
             workspace_id=workspace_id,
+            writer=None,
         )
 
         entries, total = service.search(
@@ -222,6 +225,7 @@ def test_concurrent_same_url_captures_atomically_increment_one_source(pg_engine)
                 ),
                 owner_id=owner_id,
                 workspace_id=workspace_id,
+                writer=None,
             )[0]
             return entry.source_id
         finally:
@@ -316,6 +320,7 @@ def test_concurrent_reversed_multi_url_batches_commit_without_deadlock(pg_engine
                 ),
                 owner_id=owner_id,
                 workspace_id=workspace_id,
+                writer=None,
             )
             return [entry.source_id for entry in entries]
         finally:

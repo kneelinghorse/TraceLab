@@ -646,6 +646,30 @@ class TestProjectionContract:
             "contradicting" not in dispositions
         ), "DeepSearch has no persisted contradiction verdict at this boundary; the server must not fabricate one"
 
+    def test_projected_rows_record_the_service_key_that_delivered_them(
+        self,
+        client,
+        db_session,
+        rbac_on,
+        projection_fixture,
+    ):
+        """The worker delivers with its own key; every row it causes names that key and its client."""
+        mission, _, _ = _seed_mission(db_session, projection_fixture)
+        service = _user(db_session, role=ROLE_SERVICE, label="projection-writer")
+        headers = {**_api_key(db_session, service), "User-Agent": "python-httpx/0.28.1"}
+
+        response = _trigger(client, mission, headers, projection_fixture["request"])
+
+        assert response.status_code == 201, response.text
+        key = db_session.query(APIKey).filter(APIKey.user_id == service.id).one()
+        rows = _rows_for_mission(db_session, mission)
+        assert rows
+        assert {
+            (row.writer_kind, row.writer_key_id, row.writer_key_name, row.writer_client) for row in rows
+        } == {("key", key.id, key.name, "python-httpx/0.28.1")}
+        # The record is the server's own. It is no part of what the delivery answers with.
+        assert not any("writer" in name for name in response.json())
+
     def test_owner_can_list_and_search_projected_rejected_rationale(
         self,
         client,

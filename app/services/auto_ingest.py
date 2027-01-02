@@ -12,6 +12,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from app.core.attribution import SERVER_WRITER, written_by
 from app.models.document import Document
 from app.models.mission import Mission
 from app.services.document_ingestion import DocumentIngestionService
@@ -248,6 +249,8 @@ class AutoIngestService:
                 chunked=False,
                 embedded=False,
                 validation_status="pending",
+                # No caller asked for this row: the server writes it when the mission finishes.
+                **written_by(SERVER_WRITER),
             )
             db.add(document)
             db.commit()

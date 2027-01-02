@@ -11,12 +11,13 @@ from functools import lru_cache
 from typing import TYPE_CHECKING
 from uuid import UUID
 
-from fastapi import Depends, Header, HTTPException, Query, status
+from fastapi import Depends, Header, HTTPException, Query, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import JWTError, jwt
 from passlib.context import CryptContext
 from sqlalchemy.orm import Session
 
+from app.core.attribution import client_string
 from app.core.config import settings
 from app.core.database import SessionLocal
 
@@ -90,6 +91,8 @@ class AuthenticatedUser:
     role: str
     credential_version: int = 0
     api_key_id: UUID | None = None
+    api_key_name: str | None = None
+    client: str | None = None
 
     @property
     def username(self) -> str:
@@ -219,7 +222,13 @@ def get_key_prefix(key: str) -> str:
     return key[:12]
 
 
-def _to_authenticated_user(db_user, *, api_key_id: UUID | None = None) -> AuthenticatedUser:
+def _to_authenticated_user(
+    db_user,
+    *,
+    api_key_id: UUID | None = None,
+    api_key_name: str | None = None,
+    client: str | None = None,
+) -> AuthenticatedUser:
     """Build the request principal from a users row, enforcing the is_active gate.
 
     Sprint C (T46.3): a soft-disabled user (is_active=False) is rejected at EVERY
@@ -237,11 +246,17 @@ def _to_authenticated_user(db_user, *, api_key_id: UUID | None = None) -> Authen
         role=db_user.role,
         credential_version=db_user.credential_version,
         api_key_id=api_key_id,
+        api_key_name=api_key_name,
+        client=client,
     )
 
 
-def _validate_api_key(api_key: str) -> AuthenticatedUser | None:
-    """Validate an API key and return the authenticated user if valid."""
+def _validate_api_key(api_key: str, client: str | None = None) -> AuthenticatedUser | None:
+    """Validate an API key and return the authenticated user if valid.
+
+    ``client`` is what the request named itself as. It is carried on the caller for
+    attribution and kept on the key as the client it was last used by.
+    """
     from app.models.api_key import APIKey
     from app.models.user import User
 
@@ -266,9 +281,16 @@ def _validate_api_key(api_key: str) -> AuthenticatedUser | None:
             if db_user and current and current.key_hash == verified_hash:
                 if current.expires_at and current.expires_at < datetime.utcnow():
                     return None
-                principal = _to_authenticated_user(db_user, api_key_id=current.id)
-                if current.last_used_at is None or (datetime.utcnow() - current.last_used_at).total_seconds() > 60:
-                    current.last_used_at = datetime.utcnow()
+                principal = _to_authenticated_user(
+                    db_user, api_key_id=current.id, api_key_name=current.name, client=client,
+                )
+                # The time is written at most once a minute. A change of client is written
+                # at once, with its time, so the pair always describes one real request.
+                now = datetime.utcnow()
+                stale = current.last_used_at is None or (now - current.last_used_at).total_seconds() > 60
+                if stale or current.last_client != client:
+                    current.last_used_at = now
+                    current.last_client = client
                 db.commit()
                 return principal
 
@@ -277,7 +299,9 @@ def _validate_api_key(api_key: str) -> AuthenticatedUser | None:
         db.close()
 
 
-def _resolve_user_from_jwt(subject: str, credential_version: int = 0) -> AuthenticatedUser:
+def _resolve_user_from_jwt(
+    subject: str, credential_version: int = 0, client: str | None = None,
+) -> AuthenticatedUser:
     """Resolve a JWT subject to an AuthenticatedUser.
 
     Tries UUID lookup first (new flow), falls back to display_name lookup (migration).
@@ -292,7 +316,7 @@ def _resolve_user_from_jwt(subject: str, credential_version: int = 0) -> Authent
             db_user = db.query(User).filter(User.id == user_uuid).first()
             if db_user:
                 _check_revision(db_user, credential_version)
-                return _to_authenticated_user(db_user)
+                return _to_authenticated_user(db_user, client=client)
         except (ValueError, AttributeError):
             pass
 
@@ -300,7 +324,7 @@ def _resolve_user_from_jwt(subject: str, credential_version: int = 0) -> Authent
         db_user = db.query(User).filter(User.display_name == subject).first()
         if db_user:
             _check_revision(db_user, credential_version)
-            return _to_authenticated_user(db_user)
+            return _to_authenticated_user(db_user, client=client)
 
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED, detail="Token subject is not recognized"
@@ -335,9 +359,15 @@ def current_principal(db: Session, user: AuthenticatedUser, *, lock: bool = Fals
     return db_user
 
 
+def _request_client(request: Request | None) -> str | None:
+    """What the request named itself as, or nothing when there is no request to ask."""
+    return client_string(request.headers.get("user-agent")) if request is not None else None
+
+
 async def require_authenticated_principal(
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
     x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+    request: Request = None,  # type: ignore[assignment]
 ) -> AuthenticatedUser:
     """Resolve any active authenticated principal, including a service account.
 
@@ -350,9 +380,11 @@ async def require_authenticated_principal(
     role). Human-facing routes must use :func:`require_authenticated_user` so a
     service credential cannot become a general API credential when RBAC is off.
     """
+    client = _request_client(request)
+
     # Check API key first
     if x_api_key:
-        user = _validate_api_key(x_api_key)
+        user = _validate_api_key(x_api_key, client)
         if user:
             return user
         raise HTTPException(
@@ -367,7 +399,7 @@ async def require_authenticated_principal(
         )
 
     subject, revision = _decode_access_token(credentials.credentials)
-    return _resolve_user_from_jwt(subject, revision)
+    return _resolve_user_from_jwt(subject, revision, client)
 
 
 def _require_human_principal(user: AuthenticatedUser) -> AuthenticatedUser:
@@ -383,6 +415,7 @@ def _require_human_principal(user: AuthenticatedUser) -> AuthenticatedUser:
 async def require_authenticated_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
     x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+    request: Request = None,  # type: ignore[assignment]
 ) -> AuthenticatedUser:
     """Require an active authenticated human principal.
 
@@ -393,6 +426,7 @@ async def require_authenticated_user(
     user = await require_authenticated_principal(
         credentials=credentials,
         x_api_key=x_api_key,
+        request=request,
     )
     return _require_human_principal(user)
 
@@ -401,6 +435,7 @@ async def require_authenticated_user_sse(
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
     x_api_key: str | None = Header(default=None, alias="X-API-Key"),
     token: str | None = Query(default=None),
+    request: Request = None,  # type: ignore[assignment]
 ) -> AuthenticatedUser:
     """Auth dependency for SSE endpoints that also accepts a JWT via query parameter.
 
@@ -411,11 +446,13 @@ async def require_authenticated_user_sse(
     # Check query param token first (SSE / EventSource)
     if token:
         subject, revision = _decode_access_token(token)
-        return _require_human_principal(_resolve_user_from_jwt(subject, revision))
+        return _require_human_principal(
+            _resolve_user_from_jwt(subject, revision, _request_client(request))
+        )
 
     # Fall through to standard auth
     return await require_authenticated_user(
-        credentials=credentials, x_api_key=x_api_key
+        credentials=credentials, x_api_key=x_api_key, request=request
     )
 
 

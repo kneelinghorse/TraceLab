@@ -40,8 +40,8 @@ class SQLAlchemyMissionRepository:
             project_id=project_id,
         )
 
-    def create_mission(self, db: Session, data: Any):
-        return self._service.create_mission(db, data)
+    def create_mission(self, db: Session, data: Any, *, writer: Any, author: str | None = None):
+        return self._service.create_mission(db, data, writer=writer, author=author)
 
     def update_mission(self, db: Session, mission_id: UUID, data: Any):
         try:

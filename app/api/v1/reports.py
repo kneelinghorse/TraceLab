@@ -9,6 +9,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session
 
+from app.core.attribution import Writer
 from app.core.authorization import (
     accessible_filter,
     accessible_project_ids,
@@ -157,6 +158,7 @@ def create_report(
             output_format=request.format,
             owner_id=current_user.user_id,
             workspace_id=default_workspace_id(db),
+            writer=Writer.of(current_user),
         )
         if project_scope is not None:
             create_kwargs["accessible_project_ids"] = project_scope

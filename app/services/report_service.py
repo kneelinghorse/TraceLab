@@ -12,6 +12,7 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
+from app.core.attribution import Writer, written_by
 from app.core.database import SessionLocal
 from app.core.security import AuthenticatedUser
 from app.models.report import Report, ReportSource
@@ -57,6 +58,7 @@ class ReportService:
         accessible_project_ids: list[UUID] | None = None,
         document_filter: ColumnElement[bool] | None = None,
         source_user: AuthenticatedUser | None = None,
+        writer: Writer | None,
     ) -> tuple[Report, list[dict[str, Any]]]:
         """Create a new report by synthesizing content.
 
@@ -153,6 +155,7 @@ class ReportService:
                 workspace_id=workspace_id,
                 citation_manifest=manifest,
                 generation_provenance=generation_provenance(synthesis_result, owner_id),
+                **written_by(writer),
             )
             session.add(report)
             session.flush()

@@ -25,6 +25,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import relationship
 
 from app.core.database import Base
+from app.models.mixins import WriterMixin
 from app.models.types import GUID, CrossDBJSON
 
 
@@ -276,7 +277,7 @@ class DeepSearchEvidenceOutbox(Base):
     )
 
 
-class LedgerEntry(Base):
+class LedgerEntry(Base, WriterMixin):
     """A source-backed claim captured during a research session."""
 
     __tablename__ = "ledger_entries"

@@ -22,6 +22,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Query, Session
 from sqlalchemy.sql.elements import ColumnElement
 
+from app.core.attribution import Writer, written_by
 from app.core.authorization import accessible_filter
 from app.models.document import Document
 from app.models.evidence_ledger import (
@@ -758,6 +759,7 @@ class EvidenceLedgerService:
         *,
         owner_id: UUID,
         workspace_id: UUID | None,
+        writer: Writer | None,
     ) -> list[LedgerEntry]:
         """Persist a capture batch atomically."""
         source_urls = [str(item.source_url) for item in request.entries]
@@ -784,6 +786,7 @@ class EvidenceLedgerService:
                     tags=list(item.tags),
                     owner_id=owner_id,
                     workspace_id=workspace_id,
+                    **written_by(writer),
                 )
                 for item, source_url in zip(
                     request.entries,
@@ -805,6 +808,8 @@ class EvidenceLedgerService:
         db: Session,
         mission_id: UUID,
         deepsearch_job_id: str,
+        *,
+        writer: Writer | None,
     ) -> DeepSearchEvidenceCaptureResult:
         """Atomically project one completed, persisted DeepSearch result.
 
@@ -938,6 +943,7 @@ class EvidenceLedgerService:
                     tags=list(item.tags),
                     owner_id=owner_id,
                     workspace_id=project.workspace_id,
+                    **written_by(writer),
                 )
                 for item, source_url in zip(items, source_urls, strict=True)
             ]
@@ -1278,6 +1284,7 @@ class EvidenceLedgerService:
         owner_id: UUID,
         workspace_id: UUID | None,
         created_by: str,
+        writer: Writer | None,
     ) -> tuple[Report, Any | None, int, int]:
         """Promote all session entries and notes to a persisted report artifact."""
         entries = (
@@ -1314,6 +1321,7 @@ class EvidenceLedgerService:
             created_by=created_by,
             owner_id=owner_id,
             workspace_id=workspace_id,
+            **written_by(writer),
         )
         db.add(report)
         db.flush()
@@ -1344,6 +1352,7 @@ class EvidenceLedgerService:
                 document = self._promotion_service.promote_project_report(
                     db,
                     report,
+                    writer=writer,
                     project_id=project_id,
                     document_name=document_name,
                     document_metadata={

@@ -58,7 +58,7 @@ def test_concurrent_accepts_save_one_exact_report_with_sources_and_receipt(pg_en
     request = ReportAcceptRequest(project_id=project_id, proposal_token=preview["proposal_token"])
     def accept():
         with factory() as db:
-            return accept_report(db, principal, db.get(Project, project_id), request)
+            return accept_report(db, principal, db.get(Project, project_id), request, writer=None)
     with ThreadPoolExecutor(max_workers=2) as executor:
         futures = [executor.submit(accept) for _ in range(2)]
         results = [future.result(timeout=20) for future in futures]

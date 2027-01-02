@@ -88,7 +88,8 @@ def relationship_data(db_session, project) -> dict[str, str]:
         ],
     )
     mission = service.create_mission_from_draft(
-        db_session, project_id=project.id, draft=draft
+        db_session, project_id=project.id, draft=draft,
+        writer=None,
     )
 
     peer_draft = MissionProtocolDraft(
@@ -109,7 +110,8 @@ def relationship_data(db_session, project) -> dict[str, str]:
         ],
     )
     peer_mission = service.create_mission_from_draft(
-        db_session, project_id=project.id, draft=peer_draft
+        db_session, project_id=project.id, draft=peer_draft,
+        writer=None,
     )
 
     return {

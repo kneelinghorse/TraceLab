@@ -429,6 +429,7 @@ class TestCaptureContract:
                 initial_request,
                 owner_id=member.id,
                 workspace_id=space.id,
+                writer=None,
             )
             with pytest.raises(IntegrityError):
                 EvidenceLedgerService().capture(
@@ -436,6 +437,7 @@ class TestCaptureContract:
                     request,
                     owner_id=member.id,
                     workspace_id=space.id,
+                    writer=None,
                 )
         finally:
             write_session.close()

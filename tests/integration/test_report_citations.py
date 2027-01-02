@@ -58,7 +58,7 @@ def test_postgres_save_reload_and_support_lock(pg_engine, monkeypatch):
         def synthesize(self, **kwargs):
             return result
     service = ReportService(session_factory=factory, synthesis_service=Synthesis())
-    report, _ = service.create_report(title="Atomic cited report", chunk_ids=ids)
+    report, _ = service.create_report(title="Atomic cited report", chunk_ids=ids, writer=None)
     assert service.get_report(report.id).citation_manifest == mapping
     from app.api.v1.synthesize import _create_report_from_synthesis
     monkeypatch.setattr("app.api.v1.synthesize.SessionLocal", factory)
@@ -66,6 +66,7 @@ def test_postgres_save_reload_and_support_lock(pg_engine, monkeypatch):
         title="Second writer", content=result["content"], output_format="summary", prompt=None,
         tokens_used=0, chunk_count=3, collection_id=None, chunk_ids=ids, project_id=project_id,
         owner_id=None, synthesis_result=result,
+        writer=None,
     )
     assert service.get_report(second_id).citation_manifest == mapping
 
@@ -82,7 +83,7 @@ def test_postgres_save_reload_and_support_lock(pg_engine, monkeypatch):
     with factory.begin() as db:
         db.query(Document).filter_by(id=doc_id).update({"deleted_at": text("now()")})
     with pytest.raises(ValueError, match="no longer readable"):
-        service.create_report(title="Must roll back", chunk_ids=ids)
+        service.create_report(title="Must roll back", chunk_ids=ids, writer=None)
     with factory.begin() as db:
         assert db.query(Report).filter_by(title="Must roll back").count() == 0
         db.delete(db.get(Report, report.id))

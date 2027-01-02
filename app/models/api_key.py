@@ -24,6 +24,7 @@ class APIKey(Base):
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     last_used_at = Column(DateTime, nullable=True)  # Updated on successful auth
     expires_at = Column(DateTime, nullable=True)  # null = never expires
+    last_client = Column(String(200), nullable=True)
 
     __table_args__ = (
         Index("ix_api_keys_user_id", "user_id"),
