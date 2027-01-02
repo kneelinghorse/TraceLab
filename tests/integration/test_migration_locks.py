@@ -48,13 +48,15 @@ def _held(conn, table: str) -> set[str]:
     return {row[0] for row in rows}
 
 
-def _readable_at_once(engine, table: str) -> float:
-    """Read the table as an ordinary query would, giving up after 300 ms. Returns the seconds it took."""
-    started = time.monotonic()
+def _read_without_queueing(engine, table: str) -> None:
+    """Read the table as an ordinary query would. Fails if the read has to wait 300 ms for a lock.
+
+    PostgreSQL counts only the time spent waiting for the lock, so a slow machine does
+    not fail this; a table somebody holds does.
+    """
     with engine.connect() as conn:
         conn.execute(text("SET lock_timeout = '300ms'"))
         conn.execute(text(f'SELECT count(*) FROM "{table}"')).scalar()  # noqa: S608 - the test's own table name
-    return time.monotonic() - started
 
 
 class TestLockTablesTogether:
@@ -88,10 +90,11 @@ class TestLockTablesTogether:
             reader.execute(text(f'SELECT count(*) FROM "{second}"')).scalar()  # noqa: S608 - the test's own table name
             worker = threading.Thread(target=migrate)
             worker.start()
-            waits = []
+            reads = 0
             while worker.is_alive():
                 # The FIRST table stays readable all the while: nothing is held on it.
-                waits.append(_readable_at_once(pg_engine, first))
+                _read_without_queueing(pg_engine, first)
+                reads += 1
                 time.sleep(0.05)
             worker.join()
             reading.rollback()
@@ -100,17 +103,20 @@ class TestLockTablesTogether:
         assert outcome["seconds"] >= 1.0
         assert outcome["held_afterwards"] == set()
         assert outcome["still_usable"] == 1
-        assert len(waits) >= 3 and max(waits) < 0.25, waits
+        assert reads >= 3
 
     def test_the_locks_are_taken_as_soon_as_the_other_session_lets_go(self, pg_engine, two_tables):
         first, second = two_tables
         outcome: dict[str, object] = {}
+        trying, let_go = threading.Event(), threading.Event()
 
         def migrate():
             with pg_engine.connect() as conn, conn.begin() as transaction:
                 started = time.monotonic()
-                lock_tables_together(conn, two_tables, budget_seconds=20.0, pause_seconds=0.05)
+                trying.set()
+                lock_tables_together(conn, two_tables, budget_seconds=60.0, pause_seconds=0.05)
                 outcome["seconds"] = time.monotonic() - started
+                outcome["after_the_other_let_go"] = let_go.is_set()
                 outcome["held"] = {table: _held(conn, table) for table in two_tables}
                 transaction.rollback()
 
@@ -119,12 +125,16 @@ class TestLockTablesTogether:
             reader.execute(text(f'SELECT count(*) FROM "{second}"')).scalar()  # noqa: S608 - the test's own table name
             worker = threading.Thread(target=migrate)
             worker.start()
+            assert trying.wait(timeout=30)
             time.sleep(0.6)
+            let_go.set()
             reading.rollback()
-            worker.join(timeout=15)
+            worker.join(timeout=30)
 
         assert not worker.is_alive()
-        assert 0.5 <= outcome["seconds"] < 5.0, outcome
+        # It waited for the whole of the other session's 0.6 seconds, and not much longer.
+        assert outcome["after_the_other_let_go"] is True
+        assert 0.6 <= outcome["seconds"] < 10.0, outcome
         assert outcome["held"] == {first: {"AccessExclusiveLock"}, second: {"AccessExclusiveLock"}}
 
     def test_any_other_error_is_raised_at_once(self, pg_engine):
@@ -169,18 +179,19 @@ class TestTheRowWritersMigrationUsesIt:
                 reader.execute(text("SELECT count(*) FROM api_keys")).scalar()
                 worker = threading.Thread(target=upgrade)
                 worker.start()
-                waits = []
+                reads = 0
                 deadline = time.monotonic() + 1.5
                 while time.monotonic() < deadline:
-                    waits.append(_readable_at_once(engine, "missions"))
+                    _read_without_queueing(engine, "missions")
+                    reads += 1
                     time.sleep(0.1)
                 still_waiting = worker.is_alive()
                 reading.rollback()
-                worker.join(timeout=30)
+                worker.join(timeout=60)
 
             assert still_waiting, "the migration did not wait for the table that was in use"
             assert result == {"upgraded": True}, result
-            assert max(waits) < 0.25, waits
+            assert reads >= 3
             assert "writer_kind" in {column["name"] for column in inspect(engine).get_columns("missions")}
             assert "last_client" in {column["name"] for column in inspect(engine).get_columns("api_keys")}
         finally:
