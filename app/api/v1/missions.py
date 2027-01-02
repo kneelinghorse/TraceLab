@@ -18,6 +18,7 @@ from fastapi import status as http_status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from app.core import access_events
 from app.core.attribution import Writer
 from app.core.authorization import (
     accessible_filter,
@@ -406,6 +407,7 @@ def get_mission_status(
         ) from exc
 
     authorize_or_403(user, "read", mission, db)
+    access_events.note(project_id=mission.project_id, mission_id=mission.id)
 
     metadata = mission.execution_metadata or {}
     raw_progress = metadata.get("progress_percent")
@@ -564,10 +566,12 @@ def create_mission(
     - **created_by**: Agent or user creating the mission
     """
     _load_project_for_authoring(db, current_user, data.project_id)
+    access_events.note(project_id=data.project_id)
     try:
         mission = _service.create_mission(
             db, data, writer=Writer.of(current_user), author=current_user.display_name,
         )
+        access_events.note(mission_id=mission.id)
         return _to_response(mission)
     except MissionValidationError as exc:
         raise HTTPException(
@@ -614,10 +618,12 @@ def create_and_submit_mission(
 ) -> MissionSubmitResponse:
     """Create a mission and immediately queue it for DeepSearch execution."""
     _load_project_for_authoring(db, current_user, data.project_id)
+    access_events.note(project_id=data.project_id)
     try:
         mission = _service.create_mission(
             db, data, writer=Writer.of(current_user), author=current_user.display_name,
         )
+        access_events.note(mission_id=mission.id)
         submit_response = _submit_existing_mission(db=db, mission=mission, submitted_by=current_user.user_id)
         submit_response.message = (
             f"Mission created and {submit_response.message.lower()}"
@@ -914,6 +920,7 @@ def submit_mission(
     try:
         mission = _get_mission_by_id_or_mission_id(db, mission_id)
         authorize_or_403(user, "submit", mission, db)
+        access_events.note(project_id=mission.project_id, mission_id=mission.id)
         return _submit_existing_mission(db=db, mission=mission, submitted_by=user.user_id)
 
     except MissionNotFoundError as exc:

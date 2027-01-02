@@ -1,6 +1,7 @@
 """SQLAlchemy models for all core entities."""
 
 from app.core.database import Base
+from app.models.access_event import AccessEvent
 from app.models.api_key import APIKey
 from app.models.chunk import DocumentChunk
 from app.models.collection import Collection, CollectionItem
@@ -39,6 +40,7 @@ from app.models.user_item_view import UserItemView
 from app.models.workspace import Workspace
 
 __all__ = [
+    "AccessEvent",
     "PasswordRecovery",
     "PasswordRecoveryAudit",
     "Base",

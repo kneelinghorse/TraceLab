@@ -17,6 +17,7 @@ from jose import JWTError, jwt
 from passlib.context import CryptContext
 from sqlalchemy.orm import Session
 
+from app.core.access_events import note_caller
 from app.core.attribution import client_string
 from app.core.config import settings
 from app.core.database import SessionLocal
@@ -386,6 +387,8 @@ async def require_authenticated_principal(
     if x_api_key:
         user = _validate_api_key(x_api_key, client)
         if user:
+            # Left for the count of agent calls, before any later step can refuse the caller.
+            note_caller(user)
             return user
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired API key"
@@ -399,7 +402,9 @@ async def require_authenticated_principal(
         )
 
     subject, revision = _decode_access_token(credentials.credentials)
-    return _resolve_user_from_jwt(subject, revision, client)
+    user = _resolve_user_from_jwt(subject, revision, client)
+    note_caller(user)
+    return user
 
 
 def _require_human_principal(user: AuthenticatedUser) -> AuthenticatedUser:
@@ -446,9 +451,9 @@ async def require_authenticated_user_sse(
     # Check query param token first (SSE / EventSource)
     if token:
         subject, revision = _decode_access_token(token)
-        return _require_human_principal(
-            _resolve_user_from_jwt(subject, revision, _request_client(request))
-        )
+        user = _resolve_user_from_jwt(subject, revision, _request_client(request))
+        note_caller(user)
+        return _require_human_principal(user)
 
     # Fall through to standard auth
     return await require_authenticated_user(

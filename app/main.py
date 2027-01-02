@@ -52,6 +52,7 @@ from app.api.v1 import (
     synthesize,
     webhooks,
 )
+from app.core.access_events import AccessEventsMiddleware
 from app.core.authorization import POLICY_VERSION
 from app.core.config import settings
 from app.core.database import SessionLocal
@@ -132,6 +133,10 @@ app.add_middleware(
 # Add proxy headers middleware to trust X-Forwarded-* headers from Cloudflare/Railway
 # This ensures redirects use HTTPS instead of HTTP, preserving auth headers
 app.add_middleware(ProxyHeadersMiddleware)
+
+# Calls made by agents are counted, one row each, after the response has gone out
+# (S69-READS). Added last so that it sees the status every other step settled on.
+app.add_middleware(AccessEventsMiddleware)
 
 logger = logging.getLogger(__name__)
 

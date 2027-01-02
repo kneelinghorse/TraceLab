@@ -1282,11 +1282,29 @@ class TestEveryPlaceARowIsMade:
         assert missing == []
 
     def test_nothing_but_the_record_itself_touches_the_four_columns(self):
-        """They are written once, through `written_by`, and nothing reads them: least of all an access check."""
-        allowed = {"app/core/attribution.py", "app/models/mixins.py"}
+        """They are written once, through `written_by`, and read in one place, to count.
+
+        The usage review reads them to tell which evidence sessions an agent began.
+        Nothing else reads them: least of all an access check. A new reader has to be
+        named here, with what it reads them for.
+        """
+        written_by = {"app/core/attribution.py", "app/models/mixins.py"}
+        read_to_count = {"app/services/usage_review.py"}
         touching = sorted(
             str(path.relative_to(APP.parent))
             for path in APP.rglob("*.py")
             if any(column in path.read_text() for column in WRITER_COLUMNS)
         )
-        assert set(touching) == allowed
+        assert set(touching) == written_by | read_to_count
+
+    def test_the_one_reader_decides_nothing_about_access(self):
+        """The usage review counts. It holds no access rule, and no access rule reaches for it."""
+        reader = (APP / "services" / "usage_review.py").read_text()
+        for access_code in ("authorize_or_403", "accessible_filter", "can_access", "require_", "HTTPException"):
+            assert access_code not in reader, access_code
+        importing = sorted(
+            str(path.relative_to(APP.parent))
+            for path in APP.rglob("*.py")
+            if "usage_review" in path.read_text() and path.name != "usage_review.py"
+        )
+        assert importing == ["app/api/v1/admin.py"]

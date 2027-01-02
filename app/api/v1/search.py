@@ -6,6 +6,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
+from app.core import access_events
 from app.core.authorization import accessible_project_ids, authorize_or_403
 from app.core.config import settings
 from app.core.database import get_db
@@ -75,6 +76,7 @@ async def run_rag_search(
             query_kwargs["allowed_project_ids"] = allowed_project_ids
         result = service.run_query(**query_kwargs)
     response = RagResponse.model_validate(result)
+    access_events.note(project_id=payload.project_id, results=len(response.sources), query=payload.query)
     _log_search_history(
         payload=payload,
         response=response,
@@ -101,6 +103,7 @@ def ask_question(
     if project is None:
         raise HTTPException(status_code=404, detail="Project not found.")
     authorize_or_403(current_user, "read", project, db)
+    access_events.note(project_id=project.id, query=payload.question)
     answer = answer_question(db, current_user, project.id, payload.question, max_tokens=payload.max_tokens)
     for model, usage in answer.usage:
         # METER-0 (decision #522): a durable row for each paid call, per user.
@@ -113,7 +116,9 @@ def ask_question(
             usage=usage,
             requests=1,
         )
-    return AskResponse.model_validate(answer, from_attributes=True)
+    response = AskResponse.model_validate(answer, from_attributes=True)
+    access_events.note(results=len(response.citations))
+    return response
 
 
 def _log_search_history(
