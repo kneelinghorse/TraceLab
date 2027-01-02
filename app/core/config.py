@@ -123,6 +123,9 @@ class Settings(BaseSettings):
     reconciler_enabled: bool = True
     reconciler_interval_seconds: int = 900
     reconciler_batch_limit: int = 500
+    # Calls by agents are counted one row each (S69-READS). What was searched for is
+    # not kept, only its length, unless this is switched on (ACCESS_EVENTS_STORE_QUERY).
+    access_events_store_query: bool = False
     cors_allowed_origins_dev: list[str] = Field(
         default_factory=lambda: ["http://localhost:3000"]
     )

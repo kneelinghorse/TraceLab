@@ -72,9 +72,25 @@ def run_reconciliation_once() -> dict[str, int]:
             "failed": summary.failed,
             "skipped_soft_deleted": summary.skipped_soft_deleted,
             "usage_recorded": usage_recorded,
+            "access_events_pruned": _prune_access_events(db),
         }
     finally:
         db.close()
+
+
+def _prune_access_events(db) -> int:
+    """Remove the counts of agent calls that are past their 180 days (S69-READS).
+
+    Housekeeping only: a failure here is logged and leaves the rest of the pass as it was.
+    """
+    from app.core import access_events
+
+    try:
+        return access_events.prune(db)
+    except Exception:
+        db.rollback()
+        logger.error("access events were not pruned", exc_info=True)
+        return 0
 
 
 async def run_tick() -> None:

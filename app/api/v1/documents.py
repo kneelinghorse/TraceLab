@@ -22,6 +22,7 @@ from fastapi import (
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session, load_only
 
+from app.core import access_events
 from app.core.attribution import Writer, written_by
 from app.core.authorization import accessible_filter, authorize_or_403
 from app.core.database import get_db
@@ -333,6 +334,7 @@ async def get_document(
     if not document:
         raise HTTPException(status_code=404, detail=f"Document {document_id} not found")
     authorize_or_403(user, "read", document, db)
+    access_events.note(project_id=document.project_id)
     _ = document.processing_events
 
     # Compute stats from chunks
@@ -440,6 +442,7 @@ async def get_document_content(
     if not document:
         raise HTTPException(status_code=404, detail=f"Document {document_id} not found")
     authorize_or_403(user, "read", document, db)
+    access_events.note(project_id=document.project_id)
     response = DocumentContentRead.model_validate(document)
     response.links = [DocumentLink(**link) for link in document_links(db, user, document)]
     response.offset = offset
@@ -511,6 +514,7 @@ async def list_document_chunks(
         page_size=page_size,
     )
     resources = [DocumentChunkRead.model_validate(chunk) for chunk in chunks]
+    access_events.note(project_id=document.project_id, results=len(resources))
     return {"data": resources, "pagination": meta}
 
 

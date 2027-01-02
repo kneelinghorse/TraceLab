@@ -21,6 +21,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core import access_events
 from app.core.authorization import accessible_project_ids
 from app.core.database import get_db
 from app.core.mission_events import (
@@ -59,6 +60,17 @@ async def pedr_search(
     payload: PEDRSearchRequest,
     current_user: AuthenticatedUser = Depends(require_authenticated_user),
     db: Session = Depends(get_db),
+) -> PEDRSearchResponse:
+    """Execute PEDR unified search across all 5 layers; see ``_pedr_search``."""
+    response = await _pedr_search(payload, current_user, db)
+    access_events.note(project_id=payload.project_id, results=len(response.results), query=payload.query)
+    return response
+
+
+async def _pedr_search(
+    payload: PEDRSearchRequest,
+    current_user: AuthenticatedUser,
+    db: Session,
 ) -> PEDRSearchResponse:
     """Execute PEDR unified search across all 5 layers.
 

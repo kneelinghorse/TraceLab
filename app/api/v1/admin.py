@@ -5,7 +5,7 @@ from __future__ import annotations
 import csv
 import io
 from collections.abc import Iterable
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 from uuid import UUID
@@ -24,10 +24,12 @@ from app.dependencies import get_admin_stats_service
 from app.models.user import User
 from app.schemas.admin_stats import AdminStatsResponse
 from app.schemas.usage import UsageSummaryResponse, UsageSummaryRow
+from app.schemas.usage_review import UsageReviewResponse
 from app.services.admin_stats import AdminStatsService
 from app.services.metrics_aggregator import MetricsAggregator, get_metrics_aggregator
 from app.services.qdrant_service import QdrantService, get_qdrant_service
 from app.services.usage_recorder import summarize_usage
+from app.services.usage_review import DEFAULT_WEEKS, MAX_WEEKS, usage_review
 
 router = APIRouter(tags=["admin"])
 _EXPECTED_PAYLOAD_INDEXES = ("project_id", "document_id", "source_type")
@@ -311,3 +313,28 @@ async def system_stats(
     """Admin-only whole-system totals, independent of mission-list pagination."""
     response.headers["Cache-Control"] = "private, no-store"
     return await service.snapshot(db)
+
+
+@router.get("/stats/usage-review", response_model=UsageReviewResponse)
+def usage_review_route(
+    response: Response,
+    weeks: int = Query(
+        default=DEFAULT_WEEKS, ge=1, le=MAX_WEEKS, description="How many seven-day periods to return.",
+    ),
+    start: date | None = Query(
+        default=None,
+        description=(
+            "The first day of the first period (UTC). Default: calendar weeks, Monday to Monday, "
+            "ending with the week that holds today."
+        ),
+    ),
+    caller: AuthenticatedUser = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> UsageReviewResponse:
+    """Admin-only review of what agents did, week by week (S69-READS).
+
+    Kept off the totals route above, which the observability page asks for every 30 seconds.
+    Data only: nothing here limits or bills.
+    """
+    response.headers["Cache-Control"] = "private, no-store"
+    return usage_review(db, weeks=weeks, start=start)

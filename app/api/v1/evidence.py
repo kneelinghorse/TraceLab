@@ -8,6 +8,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from sqlalchemy.orm import Session
 
+from app.core import access_events
 from app.core.attribution import Writer
 from app.core.authorization import (
     accessible_project_ids,
@@ -162,6 +163,7 @@ def capture_evidence(
         request.project_id,
         "create",
     )
+    access_events.note(project_id=request.project_id, mission_id=request.mission_id)
     entries = service.capture(
         db,
         request,
@@ -169,6 +171,7 @@ def capture_evidence(
         workspace_id=project.workspace_id,
         writer=Writer.of(current_user),
     )
+    access_events.note(results=len(entries))
     return CaptureResponse(entries=entries, count=len(entries))
 
 
@@ -195,6 +198,7 @@ def upsert_note(
         request.project_id,
         "create",
     )
+    access_events.note(project_id=request.project_id, mission_id=request.mission_id)
     note = service.upsert_note(
         db,
         normalized_note_key,
@@ -246,6 +250,7 @@ def list_evidence(
         source_id=source_id,
         related_filter=related_filter,
     )
+    access_events.note(results=len(entries) + len(notes))
     return LedgerListResponse(
         entries=entries,
         notes=notes,
@@ -299,6 +304,8 @@ def search_evidence(
         source_id=source_id,
         related_filter=related_filter,
     )
+    # How many came back on this page: a page past the end returns none.
+    access_events.note(results=len(entries), query=keyword)
     return LedgerSearchResponse(
         entries=entries,
         total=total,
@@ -320,6 +327,7 @@ def promote_evidence(
 ) -> PromotionResponse:
     """Promote a complete ledger session to a report or searchable document."""
     project = _load_project(db, current_user, request.project_id, "update")
+    access_events.note(project_id=request.project_id)
     try:
         report, document, entry_count, note_count = service.promote(
             db,
@@ -372,4 +380,5 @@ def get_evidence_entry(
     if entry is None:
         raise HTTPException(status_code=404, detail="Evidence entry not found.")
     _load_project(db, current_user, entry.project_id, "read")
+    access_events.note(project_id=entry.project_id, mission_id=entry.mission_id)
     return EvidenceDetail(entry=LedgerEntryRead.model_validate(entry), links=entry_links(db, current_user, entry))

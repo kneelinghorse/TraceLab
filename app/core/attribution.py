@@ -62,9 +62,14 @@ def written_by(writer: Writer | None) -> dict[str, Any]:
     }
 
 
-def client_string(raw: str | None) -> str | None:
-    """What a request's User-Agent header says, made safe to store: printable, trimmed and bounded."""
+def stored_header(raw: str | None, max_length: int) -> str | None:
+    """What a request header says, made safe to store: printable, trimmed and bounded."""
     if not raw:
         return None
     printable = "".join(character for character in raw if character.isprintable())
-    return printable.strip()[:CLIENT_MAX_LENGTH].rstrip() or None
+    return printable.strip()[:max_length].rstrip() or None
+
+
+def client_string(raw: str | None) -> str | None:
+    """What a request's User-Agent header says, made safe to store."""
+    return stored_header(raw, CLIENT_MAX_LENGTH)

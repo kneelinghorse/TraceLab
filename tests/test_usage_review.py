@@ -1,0 +1,847 @@
+"""The usage review: what agents did, week by week, from the counted calls.
+
+It answers what could only be read from request logs before: how many calls of each kind
+agents made, from which clients, how many tool calls a mission wait took, and two figures
+about whether agents look at what is already known before starting new research.
+
+The service account's calls and benchmark runs are shown apart and never mixed into the
+agents' numbers. Only an administrator may read the review.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.core.access_events import BENCHMARK, KEEP_DAYS, KINDS, OTHER
+from app.core.attribution import KEY, SIGNED_IN
+from app.core.config import settings
+from app.core.security import (
+    ROLE_ADMIN,
+    ROLE_MEMBER,
+    ROLE_OWNER,
+    ROLE_SERVICE,
+    ROLE_VIEWER,
+    create_access_token,
+    generate_api_key,
+    get_key_prefix,
+    hash_api_key,
+)
+from app.main import app
+from app.models.access_event import AccessEvent
+from app.models.api_key import APIKey
+from app.models.evidence_ledger import LedgerEntry, LedgerSource
+from app.models.project import Project
+from app.models.space_member import SpaceMember
+from app.models.usage_record import UsageRecord
+from app.models.user import User
+from app.models.workspace import Workspace
+from app.services.usage_review import TABLE_ROWS, usage_review
+
+API = settings.api_v1_prefix
+PACKAGE = "tracelab-mcp/2.2.2 (darwin)"
+OLDER_PACKAGE = "node"
+BROWSER = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Safari/605.1.15"
+_HASH = "placeholder-not-a-real-hash"
+
+# A Wednesday. Its week runs from Monday 2027-01-04 to Monday 2027-01-11.
+NOW = datetime(2027, 1, 6, 15, 30)
+WEEK = datetime(2027, 1, 4)
+MIDWEEK = datetime(2027, 1, 5, 12, 0)
+
+
+@pytest.fixture
+def client():
+    with TestClient(app) as test_client:
+        yield test_client
+
+
+def _user(db, email: str, role: str = ROLE_MEMBER) -> User:
+    user = User(email=email, display_name=email.split("@")[0], password_hash=_HASH, role=role)
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    return user
+
+
+def _token(user: User, client_name: str = BROWSER) -> dict[str, str]:
+    return {"Authorization": f"Bearer {create_access_token(subject=str(user.id))}", "User-Agent": client_name}
+
+
+def _key(db, user: User, *, client_name: str = PACKAGE):
+    plain = generate_api_key()
+    row = APIKey(user_id=user.id, name="Research agent", key_hash=hash_api_key(plain), key_prefix=get_key_prefix(plain))
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return {"X-API-Key": plain, "User-Agent": client_name}, row
+
+
+def _project(db, member: User, *, name: str = "Review project") -> Project:
+    space = Workspace(name=f"{name} space")
+    db.add(space)
+    db.commit()
+    db.refresh(space)
+    db.add(SpaceMember(workspace_id=space.id, user_id=member.id))
+    project = Project(name=name, workspace_id=space.id, owner_id=member.id)
+    db.add(project)
+    db.commit()
+    db.refresh(project)
+    return project
+
+
+class Agent:
+    """A caller as the rows name one: a user, and the key it calls with."""
+
+    def __init__(self, *, with_key: bool = True, role: str = ROLE_MEMBER, client: str | None = PACKAGE):
+        self.user_id = uuid4()
+        self.key_id = uuid4() if with_key else None
+        self.role = role
+        self.client = client
+
+
+def _event(db, kind: str, at: datetime, agent: Agent | None = None, **extra) -> AccessEvent:
+    agent = agent if agent is not None else Agent()
+    values = {
+        "occurred_at": at,
+        "kind": kind,
+        "method": "GET",
+        "status_code": 200,
+        "signed_in_by": KEY if agent.key_id else SIGNED_IN,
+        "key_id": agent.key_id,
+        "user_id": agent.user_id,
+        "role": agent.role,
+        "client": agent.client,
+    }
+    values.update(extra)
+    row = AccessEvent(**values)
+    db.add(row)
+    db.commit()
+    return row
+
+
+def _entry(
+    db,
+    project: Project,
+    session_key: str,
+    at: datetime,
+    agent: Agent | None = None,
+    *,
+    origin: str = "mcp-agent",
+    writer_kind: str | None = KEY,
+    writer_client: str | None = PACKAGE,
+    owner_id=None,
+) -> LedgerEntry:
+    agent = agent if agent is not None else Agent()
+    source = LedgerSource(
+        project_id=project.id,
+        source_url=f"https://example.com/{uuid4().hex}",
+        source_url_hash=uuid4().hex + uuid4().hex,
+        first_seen_at=at,
+        last_seen_at=at,
+        sighting_count=1,
+    )
+    db.add(source)
+    db.flush()
+    entry = LedgerEntry(
+        project_id=project.id,
+        session_key=session_key,
+        origin=origin,
+        claim="A claim",
+        source_url=source.source_url,
+        source_id=source.id,
+        disposition="supporting",
+        created_at=at,
+        updated_at=at,
+        writer_kind=writer_kind,
+        writer_key_id=agent.key_id if writer_kind == KEY else None,
+        writer_client=writer_client,
+        owner_id=owner_id,
+    )
+    db.add(entry)
+    db.commit()
+    return entry
+
+
+def _review(db, **options) -> dict:
+    options.setdefault("now", NOW)
+    return usage_review(db, **options).model_dump(mode="json")
+
+
+def _this_week(db, **options) -> dict:
+    return _review(db, weeks=1, **options)["weeks"][0]
+
+
+# --------------------------------------------------------------------------- weeks
+
+
+class TestWeeks:
+    def test_the_answer_is_the_last_four_weeks_monday_to_monday_oldest_first(self, db_session):
+        review = _review(db_session)
+
+        assert [(week["start"], week["end"]) for week in review["weeks"]] == [
+            ("2026-12-14", "2026-12-21"),
+            ("2026-12-21", "2026-12-28"),
+            ("2026-12-28", "2027-01-04"),
+            ("2027-01-04", "2027-01-11"),
+        ]
+        assert [week["complete"] for week in review["weeks"]] == [True, True, True, False]
+
+    def test_on_a_monday_the_new_week_has_begun(self, db_session):
+        review = _review(db_session, now=datetime(2027, 1, 11, 0, 0), weeks=2)
+
+        assert [(week["start"], week["complete"]) for week in review["weeks"]] == [
+            ("2027-01-04", True),
+            ("2027-01-11", False),
+        ]
+
+    def test_weeks_can_be_counted_from_a_given_day(self, db_session):
+        """The stop rule's weeks run from the day counting began, which need not be a Monday."""
+        review = _review(db_session, start=date(2026, 12, 26), weeks=2)
+
+        assert [(week["start"], week["end"], week["complete"]) for week in review["weeks"]] == [
+            ("2026-12-26", "2027-01-02", True),
+            ("2027-01-02", "2027-01-09", False),
+        ]
+
+    def test_a_week_that_has_not_begun_is_left_out(self, db_session):
+        review = _review(db_session, start=date(2027, 1, 2), weeks=4)
+
+        assert [week["start"] for week in review["weeks"]] == ["2027-01-02"]
+
+    def test_a_call_on_the_boundary_belongs_to_the_week_it_opens(self, db_session):
+        _event(db_session, OTHER, WEEK)
+        _event(db_session, OTHER, WEEK - timedelta(microseconds=1))
+
+        review = _review(db_session, weeks=2)
+
+        assert [week["agents"]["calls"] for week in review["weeks"]] == [1, 1]
+
+    def test_the_answer_says_what_it_rests_on(self, db_session):
+        assert _review(db_session)["counted_since"] is None
+
+        _event(db_session, OTHER, MIDWEEK)
+        _event(db_session, OTHER, MIDWEEK - timedelta(days=40))
+        review = _review(db_session)
+
+        assert review["counted_since"] == (MIDWEEK - timedelta(days=40)).isoformat()
+        assert review["kept_days"] == KEEP_DAYS == 180
+        assert review["query_text_stored"] is False
+        assert review["generated_at"] == NOW.isoformat()
+
+
+# --------------------------------------------------------------------------- calls
+
+
+class TestCalls:
+    def test_agent_calls_are_counted_by_kind_with_every_kind_named(self, db_session):
+        agent = Agent()
+        for kind, times in (("mission_status", 5), ("evidence_capture", 3), ("ask", 1), (OTHER, 2)):
+            for _ in range(times):
+                _event(db_session, kind, MIDWEEK, agent)
+        _event(db_session, "mission_status", MIDWEEK, agent, status_code=404)
+
+        agents = _this_week(db_session)["agents"]
+
+        assert agents["calls"] == 12
+        assert agents["succeeded"] == 11
+        assert list(agents["by_kind"]) == list(KINDS)
+        assert {kind: count for kind, count in agents["by_kind"].items() if count} == {
+            "mission_status": 6, "evidence_capture": 3, "ask": 1, OTHER: 2,
+        }
+
+    def test_agent_calls_are_counted_by_client_busiest_first(self, db_session):
+        newer, older = Agent(client=PACKAGE), Agent(client=OLDER_PACKAGE)
+        for _ in range(2):
+            _event(db_session, "mission_status", MIDWEEK, older)
+        _event(db_session, "ask", MIDWEEK, older)
+        _event(db_session, "ask", MIDWEEK, newer)
+        _event(db_session, OTHER, MIDWEEK, Agent(client=None))
+        _event(db_session, OTHER, MIDWEEK, Agent(client=None))
+
+        by_client = _this_week(db_session)["agents"]["by_client"]
+
+        assert by_client == [
+            {"client": OLDER_PACKAGE, "calls": 3, "by_kind": {"mission_status": 2, "ask": 1}},
+            {"client": None, "calls": 2, "by_kind": {OTHER: 2}},
+            {"client": PACKAGE, "calls": 1, "by_kind": {"ask": 1}},
+        ]
+
+    def test_the_service_accounts_calls_are_shown_apart(self, db_session):
+        worker = Agent(role=ROLE_SERVICE, client="python-httpx/0.28.1")
+        for _ in range(4):
+            _event(db_session, OTHER, MIDWEEK, worker)
+        _event(db_session, OTHER, MIDWEEK, worker, status_code=403)
+        _event(db_session, "ask", MIDWEEK)
+
+        week = _this_week(db_session)
+
+        assert (week["service_account"]["calls"], week["service_account"]["succeeded"]) == (5, 4)
+        assert week["service_account"]["by_client"] == [
+            {"client": "python-httpx/0.28.1", "calls": 5, "by_kind": {OTHER: 5}},
+        ]
+        assert week["agents"]["calls"] == 1
+
+    def test_benchmark_runs_are_shown_apart(self, db_session):
+        runner = Agent(client="tracelab-bench/1.0")
+        for _ in range(30):
+            _event(db_session, "ask", MIDWEEK, runner, purpose=BENCHMARK)
+        _event(db_session, "ask", MIDWEEK)
+
+        week = _this_week(db_session)
+
+        assert week["benchmark"]["calls"] == 30
+        assert week["benchmark"]["by_kind"]["ask"] == 30
+        assert week["agents"]["by_kind"]["ask"] == 1
+
+    def test_a_refused_call_with_nobody_on_it_is_an_agents(self, db_session):
+        _event(
+            db_session, OTHER, MIDWEEK, status_code=401,
+            signed_in_by=None, key_id=None, user_id=None, role=None, client=PACKAGE,
+        )
+
+        agents = _this_week(db_session)["agents"]
+
+        assert (agents["calls"], agents["succeeded"]) == (1, 0)
+
+    def test_calls_of_other_weeks_are_not_in_this_one(self, db_session):
+        _event(db_session, "ask", WEEK - timedelta(minutes=1))
+        _event(db_session, "ask", WEEK + timedelta(days=7))
+        _event(db_session, "ask", MIDWEEK)
+
+        assert _this_week(db_session)["agents"]["calls"] == 1
+
+
+class TestTheTableOfOneWeeksCalls:
+    def test_every_agent_row_of_the_plans_table_is_returned_in_its_order(self, db_session):
+        rows = _this_week(db_session)["rows"]
+
+        assert [(row["row"], row["label"], list(row["kinds"])) for row in rows] == [
+            ("waiting", "Agents waiting", ["mission_status"]),
+            (
+                "writing",
+                "Agents writing",
+                ["evidence_capture", "session_note", "mission_create", "mission_create_submit", "document_upload",
+                 "session_promote"],
+            ),
+            (
+                "reading_documents_and_reports",
+                "Agents reading documents and reports",
+                ["document_chunks", "document_content", "document", "report"],
+            ),
+            ("reading_the_ledger", "Agents reading the ledger", ["ledger_list", "ledger_search", "ledger_entry"]),
+            ("searching_and_asking", "Agents searching and asking", ["document_search", "ask", "ledger_search"]),
+            ("everything_else", "Agents, everything else", ["mission_submit", OTHER]),
+            (
+                "little_used",
+                "The pre-flight check, saved searches, relationship graph, Librarian",
+                ["preflight", "saved_search", "relationship_graph", "librarian"],
+            ),
+        ]
+        assert all(row["calls"] == 0 for row in rows)
+
+    def test_every_kind_is_in_the_table(self):
+        in_the_table = {kind for _, _, kinds in TABLE_ROWS for kind in kinds}
+        assert in_the_table == set(KINDS)
+
+    def test_only_a_ledger_search_is_counted_in_two_rows(self):
+        seen: dict[str, int] = {}
+        for _, _, kinds in TABLE_ROWS:
+            for kind in kinds:
+                seen[kind] = seen.get(kind, 0) + 1
+        assert {kind for kind, times in seen.items() if times > 1} == {"ledger_search"}
+
+    def test_the_rows_hold_the_agents_calls_as_last_weeks_table_did(self, db_session):
+        """The numbers of the plan's table for 2026-12-25 to 2027-01-01, route by route."""
+        agent = Agent(client=OLDER_PACKAGE)
+        last_week = {
+            "mission_status": 861,
+            "evidence_capture": 310, "session_note": 44, "mission_create": 36, "document_upload": 19,
+            "session_promote": 11,
+            "document_chunks": 132, "document": 76, "report": 59,
+            "ledger_list": 48, "ledger_search": 15, "ledger_entry": 11,
+            "document_search": 26, "ask": 20,
+            "mission_submit": 41, OTHER: 307,
+        }
+        db_session.add_all(
+            AccessEvent(
+                occurred_at=MIDWEEK, kind=kind, method="GET", status_code=200, signed_in_by=KEY,
+                key_id=agent.key_id, user_id=agent.user_id, role=agent.role, client=agent.client,
+            )
+            for kind, times in last_week.items()
+            for _ in range(times)
+        )
+        db_session.commit()
+        # Neither of these is an agent's call.
+        _event(db_session, "mission_status", MIDWEEK, Agent(role=ROLE_SERVICE))
+        _event(db_session, "ask", MIDWEEK, purpose=BENCHMARK)
+
+        week = _this_week(db_session)
+
+        assert {row["row"]: row["calls"] for row in week["rows"]} == {
+            "waiting": 861,
+            "writing": 420,
+            "reading_documents_and_reports": 267,
+            "reading_the_ledger": 74,
+            "searching_and_asking": 61,
+            "everything_else": 348,
+            "little_used": 0,
+        }
+        assert week["agents"]["calls"] == 2016
+        # A ledger search is in two rows, so the rows add up to that many more than the calls.
+        assert sum(row["calls"] for row in week["rows"]) == 2016 + 15
+
+
+# --------------------------------------------------------------------------- mission waits
+
+
+class TestToolCallsPerMissionWait:
+    def test_tool_calls_are_counted_per_mission_waited_on(self, db_session):
+        agent = Agent()
+        first, second = uuid4(), uuid4()
+        # One tool call that asked five times, then another that asked twice.
+        for _ in range(5):
+            _event(db_session, "mission_status", MIDWEEK, agent, mission_id=first, tool_call="call-a")
+        for _ in range(2):
+            _event(db_session, "mission_status", MIDWEEK, agent, mission_id=first, tool_call="call-b")
+        # An older package sends no id: each request was a tool call of its own.
+        for _ in range(3):
+            _event(db_session, "mission_status", MIDWEEK, Agent(client=OLDER_PACKAGE), mission_id=second)
+
+        waits = _this_week(db_session)["mission_waits"]
+
+        assert waits == {"missions": 2, "status_requests": 10, "tool_calls": 5, "tool_calls_per_mission": 2.5}
+
+    def test_only_agents_successful_status_calls_are_waits(self, db_session):
+        mission = uuid4()
+        _event(db_session, "mission_status", MIDWEEK, mission_id=mission, tool_call="call-a")
+        _event(db_session, "mission_status", MIDWEEK, mission_id=uuid4(), status_code=404)
+        _event(db_session, "mission_status", MIDWEEK, Agent(role=ROLE_SERVICE), mission_id=uuid4())
+        _event(db_session, "mission_status", MIDWEEK, mission_id=uuid4(), purpose=BENCHMARK)
+        _event(db_session, OTHER, MIDWEEK, mission_id=uuid4())
+        _event(db_session, "mission_status", WEEK - timedelta(days=1), mission_id=uuid4())
+
+        waits = _this_week(db_session)["mission_waits"]
+
+        assert waits == {"missions": 1, "status_requests": 1, "tool_calls": 1, "tool_calls_per_mission": 1.0}
+
+    def test_with_no_wait_there_is_no_figure(self, db_session):
+        assert _this_week(db_session)["mission_waits"] == {
+            "missions": 0, "status_requests": 0, "tool_calls": 0, "tool_calls_per_mission": None,
+        }
+
+
+# --------------------------------------------------------------------------- tokens
+
+
+class TestTokensByKind:
+    def test_tokens_are_read_from_the_usage_records_of_the_week(self, db_session):
+        def record(kind: str, tokens: int | None, at: datetime) -> None:
+            db_session.add(
+                UsageRecord(
+                    kind=kind, status="completed", attribution="user", total_tokens=tokens,
+                    recorded_at=at, updated_at=at,
+                )
+            )
+
+        record("deepsearch_run", 120_000, MIDWEEK)
+        record("deepsearch_run", 80_000, MIDWEEK)
+        record("deepsearch_run", None, MIDWEEK)
+        record("search_ask", 4_200, MIDWEEK)
+        record("librarian_turn", 999, WEEK - timedelta(days=1))
+        db_session.commit()
+
+        assert _this_week(db_session)["tokens"] == [
+            {"kind": "deepsearch_run", "records": 3, "total_tokens": 200_000},
+            {"kind": "search_ask", "records": 1, "total_tokens": 4_200},
+        ]
+
+    def test_with_no_usage_records_there_are_no_tokens(self, db_session):
+        assert _this_week(db_session)["tokens"] == []
+
+
+# --------------------------------------------------------------------------- research starts
+
+
+@pytest.fixture
+def project(db_session):
+    return _project(db_session, _user(db_session, "owner@example.com"))
+
+
+@pytest.fixture
+def other_project(db_session):
+    return _project(db_session, _user(db_session, "other-owner@example.com"), name="Another project")
+
+
+class TestResearchStarts:
+    def test_a_submitted_mission_is_a_start(self, db_session, project):
+        _event(db_session, "mission_submit", MIDWEEK, project_id=project.id)
+        _event(db_session, "mission_create_submit", MIDWEEK, project_id=project.id, status_code=201)
+        # Made but not submitted, refused, a benchmark's, the worker's, last week's: none is a start.
+        _event(db_session, "mission_create", MIDWEEK, project_id=project.id, status_code=201)
+        _event(db_session, "mission_submit", MIDWEEK, project_id=project.id, status_code=422)
+        _event(db_session, "mission_submit", MIDWEEK, project_id=project.id, purpose=BENCHMARK)
+        _event(db_session, "mission_submit", MIDWEEK, Agent(role=ROLE_SERVICE), project_id=project.id)
+        _event(db_session, "mission_submit", WEEK - timedelta(hours=1), project_id=project.id)
+
+        assert _this_week(db_session)["research_starts"] == {"mission_submits": 2, "evidence_sessions": 0, "total": 2}
+
+    def test_the_first_entry_an_agent_writes_under_a_session_key_is_a_start(self, db_session, project):
+        agent = Agent()
+        _entry(db_session, project, "pricing", MIDWEEK, agent)
+        _entry(db_session, project, "pricing", MIDWEEK + timedelta(minutes=5), agent)
+        _entry(db_session, project, "pricing", MIDWEEK + timedelta(days=1), agent)
+        _entry(db_session, project, "suppliers", MIDWEEK + timedelta(hours=2), agent)
+
+        assert _this_week(db_session)["research_starts"] == {"mission_submits": 0, "evidence_sessions": 2, "total": 2}
+
+    def test_a_session_begun_in_an_earlier_week_is_not_new(self, db_session, project):
+        _entry(db_session, project, "pricing", WEEK - timedelta(days=2))
+        _entry(db_session, project, "pricing", MIDWEEK)
+
+        review = _review(db_session, weeks=2)
+
+        assert [week["research_starts"]["evidence_sessions"] for week in review["weeks"]] == [1, 0]
+
+    def test_the_same_session_key_in_two_projects_is_two_sessions(self, db_session, project, other_project):
+        _entry(db_session, project, "2027-01-05", MIDWEEK)
+        _entry(db_session, other_project, "2027-01-05", MIDWEEK)
+
+        assert _this_week(db_session)["research_starts"]["evidence_sessions"] == 2
+
+    def test_a_session_nobodys_agent_began_is_not_a_start(self, db_session, project):
+        # The worker's own entries, a person's in the web app, and one with no writer recorded.
+        _entry(db_session, project, "worker", MIDWEEK, origin="deepsearch-worker", writer_kind="server", writer_client=None)
+        _entry(db_session, project, "person", MIDWEEK, writer_kind=SIGNED_IN, writer_client=BROWSER)
+        _entry(db_session, project, "unknown", MIDWEEK, writer_kind=None, writer_client=None)
+        # An agent adding to a session it did not begin does not begin it.
+        _entry(db_session, project, "worker", MIDWEEK + timedelta(hours=1))
+
+        assert _this_week(db_session)["research_starts"]["evidence_sessions"] == 0
+
+    def test_a_package_set_up_with_a_signed_in_token_begins_a_session(self, db_session, project):
+        _entry(db_session, project, "token-session", MIDWEEK, writer_kind=SIGNED_IN, writer_client=PACKAGE)
+
+        assert _this_week(db_session)["research_starts"]["evidence_sessions"] == 1
+
+
+# --------------------------------------------------------------------------- the two figures
+
+
+RECALL_KINDS = ("ledger_search", "document_search", "ask")
+
+
+class TestRecallBeforeResearch:
+    def _figure(self, db) -> dict:
+        return _this_week(db)["recall_before_research"]
+
+    @pytest.mark.parametrize("kind", RECALL_KINDS)
+    def test_a_recall_call_by_the_same_key_on_the_same_project_in_the_hour_before_counts(
+        self, db_session, project, kind,
+    ):
+        agent = Agent()
+        _event(db_session, kind, MIDWEEK - timedelta(minutes=20), agent, project_id=project.id, result_count=0)
+        _event(db_session, "mission_submit", MIDWEEK, agent, project_id=project.id)
+
+        assert self._figure(db_session) == {"starts": 1, "preceded_by_recall": 1, "share": 1.0}
+
+    @pytest.mark.parametrize("kind", ["ledger_list", "ledger_entry", "document", "report", "document_chunks", OTHER])
+    def test_reading_without_searching_is_not_recall(self, db_session, project, kind):
+        agent = Agent()
+        _event(db_session, kind, MIDWEEK - timedelta(minutes=20), agent, project_id=project.id)
+        _event(db_session, "mission_submit", MIDWEEK, agent, project_id=project.id)
+
+        assert self._figure(db_session) == {"starts": 1, "preceded_by_recall": 0, "share": 0.0}
+
+    def test_an_evidence_session_is_preceded_the_same_way(self, db_session, project):
+        agent = Agent()
+        _event(db_session, "ledger_search", MIDWEEK - timedelta(minutes=5), agent, project_id=project.id, result_count=2)
+        _entry(db_session, project, "pricing", MIDWEEK, agent)
+        _entry(db_session, project, "suppliers", MIDWEEK + timedelta(hours=3), agent)
+
+        assert self._figure(db_session) == {"starts": 2, "preceded_by_recall": 1, "share": 0.5}
+
+    def test_the_hour_is_sixty_minutes_and_ends_at_the_start(self, db_session, project):
+        early, on_time, late = Agent(), Agent(), Agent()
+        _event(db_session, "ask", MIDWEEK - timedelta(minutes=61), early, project_id=project.id)
+        _event(db_session, "mission_submit", MIDWEEK, early, project_id=project.id)
+        _event(db_session, "ask", MIDWEEK - timedelta(minutes=60), on_time, project_id=project.id)
+        _event(db_session, "mission_submit", MIDWEEK, on_time, project_id=project.id)
+        _event(db_session, "mission_submit", MIDWEEK, late, project_id=project.id)
+        _event(db_session, "ask", MIDWEEK + timedelta(minutes=1), late, project_id=project.id)
+
+        assert self._figure(db_session) == {"starts": 3, "preceded_by_recall": 1, "share": round(1 / 3, 4)}
+
+    def test_another_keys_recall_does_not_count(self, db_session, project):
+        searcher, submitter = Agent(), Agent()
+        _event(db_session, "ask", MIDWEEK - timedelta(minutes=10), searcher, project_id=project.id)
+        _event(db_session, "mission_submit", MIDWEEK, submitter, project_id=project.id)
+
+        assert self._figure(db_session)["preceded_by_recall"] == 0
+
+    def test_two_keys_of_one_user_are_two_callers(self, db_session, project):
+        first, second = Agent(), Agent()
+        second.user_id = first.user_id
+        _event(db_session, "ask", MIDWEEK - timedelta(minutes=10), first, project_id=project.id)
+        _event(db_session, "mission_submit", MIDWEEK, second, project_id=project.id)
+
+        assert self._figure(db_session)["preceded_by_recall"] == 0
+
+    def test_recall_on_another_project_does_not_count(self, db_session, project, other_project):
+        agent = Agent()
+        _event(db_session, "ask", MIDWEEK - timedelta(minutes=10), agent, project_id=other_project.id)
+        _event(db_session, "ledger_search", MIDWEEK - timedelta(minutes=10), agent, project_id=None)
+        _event(db_session, "mission_submit", MIDWEEK, agent, project_id=project.id)
+
+        assert self._figure(db_session)["preceded_by_recall"] == 0
+
+    def test_a_document_search_across_every_project_counts_for_each(self, db_session, project):
+        agent = Agent()
+        _event(db_session, "document_search", MIDWEEK - timedelta(minutes=10), agent, project_id=None)
+        _event(db_session, "mission_submit", MIDWEEK, agent, project_id=project.id)
+
+        assert self._figure(db_session)["preceded_by_recall"] == 1
+
+    def test_a_failed_recall_call_does_not_count(self, db_session, project):
+        agent = Agent()
+        _event(db_session, "ask", MIDWEEK - timedelta(minutes=10), agent, project_id=project.id, status_code=500)
+        _event(db_session, "ledger_search", MIDWEEK - timedelta(minutes=10), agent, project_id=project.id, status_code=422)
+        _event(db_session, "mission_submit", MIDWEEK, agent, project_id=project.id)
+
+        assert self._figure(db_session)["preceded_by_recall"] == 0
+
+    def test_a_benchmarks_recall_call_does_not_count(self, db_session, project):
+        agent = Agent()
+        _event(db_session, "ask", MIDWEEK - timedelta(minutes=10), agent, project_id=project.id, purpose=BENCHMARK)
+        _event(db_session, "mission_submit", MIDWEEK, agent, project_id=project.id)
+
+        assert self._figure(db_session)["preceded_by_recall"] == 0
+
+    def test_a_package_with_a_signed_in_token_is_matched_by_its_user(self, db_session, project):
+        same, other = Agent(with_key=False), Agent(with_key=False)
+        _event(db_session, "ask", MIDWEEK - timedelta(minutes=10), same, project_id=project.id)
+        _event(db_session, "mission_submit", MIDWEEK, same, project_id=project.id)
+        _event(db_session, "mission_submit", MIDWEEK, other, project_id=project.id)
+        # A key of the same user is a different caller from that user's token.
+        keyed = Agent()
+        keyed.user_id = same.user_id
+        _event(db_session, "mission_submit", MIDWEEK, keyed, project_id=project.id)
+
+        assert self._figure(db_session) == {"starts": 3, "preceded_by_recall": 1, "share": round(1 / 3, 4)}
+
+    def test_a_session_begun_with_a_signed_in_token_is_matched_by_its_owner(self, db_session, project):
+        person = _user(db_session, "token-user@example.com")
+        caller = Agent(with_key=False)
+        caller.user_id = person.id
+        _event(db_session, "ledger_search", MIDWEEK - timedelta(minutes=5), caller, project_id=project.id)
+        _entry(
+            db_session, project, "token-session", MIDWEEK, caller,
+            writer_kind=SIGNED_IN, writer_client=PACKAGE, owner_id=person.id,
+        )
+        # Another person's token, searching the same project, is not that caller.
+        _entry(
+            db_session, project, "someone-elses", MIDWEEK, Agent(with_key=False),
+            writer_kind=SIGNED_IN, writer_client=PACKAGE, owner_id=_user(db_session, "another@example.com").id,
+        )
+
+        assert self._figure(db_session) == {"starts": 2, "preceded_by_recall": 1, "share": 0.5}
+
+    def test_a_key_is_the_same_caller_whatever_is_known_of_its_owner(self, db_session, project):
+        """A ledger entry keeps its owner only while the account exists; the key id is enough."""
+        agent = Agent()
+        _event(db_session, "ledger_search", MIDWEEK - timedelta(minutes=5), agent, project_id=project.id)
+        _entry(db_session, project, "pricing", MIDWEEK, agent, owner_id=None)
+
+        assert self._figure(db_session) == {"starts": 1, "preceded_by_recall": 1, "share": 1.0}
+
+    def test_recall_late_in_one_week_counts_for_a_start_early_in_the_next(self, db_session, project):
+        agent = Agent()
+        _event(db_session, "ask", WEEK - timedelta(minutes=30), agent, project_id=project.id)
+        _event(db_session, "mission_submit", WEEK + timedelta(minutes=10), agent, project_id=project.id)
+
+        assert self._figure(db_session) == {"starts": 1, "preceded_by_recall": 1, "share": 1.0}
+
+    def test_with_no_start_there_is_no_figure(self, db_session, project):
+        _event(db_session, "ask", MIDWEEK, project_id=project.id)
+
+        assert self._figure(db_session) == {"starts": 0, "preceded_by_recall": 0, "share": None}
+
+
+class TestLedgerRecallPerResearchStart:
+    def _figure(self, db) -> dict:
+        return _this_week(db)["ledger_recall_per_research_start"]
+
+    def test_it_is_ledger_searches_that_returned_something_over_research_starts(self, db_session, project):
+        agent = Agent()
+        for results in (3, 1, 12):
+            _event(db_session, "ledger_search", MIDWEEK, agent, project_id=project.id, result_count=results)
+        for offset in range(4):
+            _event(db_session, "mission_submit", MIDWEEK + timedelta(hours=offset), agent, project_id=project.id)
+
+        assert self._figure(db_session) == {
+            "ledger_searches_with_results": 3, "research_starts": 4, "per_research_start": 0.75,
+        }
+
+    def test_a_search_that_found_nothing_is_not_counted(self, db_session, project):
+        _event(db_session, "ledger_search", MIDWEEK, project_id=project.id, result_count=0)
+        _event(db_session, "ledger_search", MIDWEEK, project_id=project.id, result_count=None)
+        _event(db_session, "mission_submit", MIDWEEK, project_id=project.id)
+
+        assert self._figure(db_session)["ledger_searches_with_results"] == 0
+        assert self._figure(db_session)["per_research_start"] == 0.0
+
+    def test_only_agents_successful_ledger_searches_are_counted(self, db_session, project):
+        _event(db_session, "ledger_search", MIDWEEK, project_id=project.id, result_count=2)
+        # None of these is one.
+        _event(db_session, "ledger_search", MIDWEEK, project_id=project.id, result_count=2, status_code=500)
+        _event(db_session, "ledger_search", MIDWEEK, project_id=project.id, result_count=2, purpose=BENCHMARK)
+        _event(db_session, "ledger_search", MIDWEEK, Agent(role=ROLE_SERVICE), project_id=project.id, result_count=2)
+        _event(db_session, "document_search", MIDWEEK, project_id=project.id, result_count=9)
+        _event(db_session, "ask", MIDWEEK, project_id=project.id, result_count=4)
+        _event(db_session, "ledger_list", MIDWEEK, project_id=project.id, result_count=20)
+        _event(db_session, "ledger_search", WEEK - timedelta(hours=1), project_id=project.id, result_count=2)
+        _event(db_session, "mission_submit", MIDWEEK, project_id=project.id)
+        _entry(db_session, project, "pricing", MIDWEEK)
+
+        assert self._figure(db_session) == {
+            "ledger_searches_with_results": 1, "research_starts": 2, "per_research_start": 0.5,
+        }
+
+    def test_it_can_pass_one(self, db_session, project):
+        for _ in range(5):
+            _event(db_session, "ledger_search", MIDWEEK, project_id=project.id, result_count=1)
+        _event(db_session, "mission_submit", MIDWEEK, project_id=project.id)
+
+        assert self._figure(db_session)["per_research_start"] == 5.0
+
+    def test_with_no_start_there_is_no_figure(self, db_session, project):
+        _event(db_session, "ledger_search", MIDWEEK, project_id=project.id, result_count=2)
+
+        assert self._figure(db_session) == {
+            "ledger_searches_with_results": 1, "research_starts": 0, "per_research_start": None,
+        }
+
+
+# --------------------------------------------------------------------------- the route
+
+
+ROUTE = f"{API}/admin/stats/usage-review"
+
+
+class TestTheRoute:
+    @pytest.mark.parametrize("role", [ROLE_ADMIN, ROLE_OWNER])
+    def test_an_administrator_is_given_the_review(self, client, db_session, role):
+        admin = _user(db_session, "admin@example.com", role=role)
+
+        response = client.get(ROUTE, headers=_token(admin))
+
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "private, no-store"
+        body = response.json()
+        assert set(body) == {"generated_at", "counted_since", "kept_days", "query_text_stored", "weeks"}
+        assert len(body["weeks"]) == 4
+        assert set(body["weeks"][0]) == {
+            "start", "end", "complete", "agents", "service_account", "benchmark", "rows", "mission_waits",
+            "tokens", "research_starts", "recall_before_research", "ledger_recall_per_research_start",
+        }
+
+    @pytest.mark.parametrize("role", [ROLE_MEMBER, ROLE_VIEWER])
+    def test_anyone_who_is_not_an_administrator_is_refused(self, client, db_session, role):
+        person = _user(db_session, "person@example.com", role=role)
+        key_headers, _ = _key(db_session, person)
+
+        for headers in (_token(person), key_headers):
+            response = client.get(ROUTE, headers=headers)
+            assert response.status_code == 403
+            assert "weeks" not in response.text
+
+    def test_a_member_is_refused_with_permissions_switched_off_too(self, client, db_session, monkeypatch):
+        monkeypatch.setattr(settings, "rbac_enabled", False)
+        person = _user(db_session, "person@example.com")
+
+        assert client.get(ROUTE, headers=_token(person)).status_code == 403
+
+    def test_the_service_account_is_refused(self, client, db_session):
+        worker = _user(db_session, "worker@example.com", role=ROLE_SERVICE)
+        headers, _ = _key(db_session, worker, client_name="python-httpx/0.28.1")
+
+        assert client.get(ROUTE, headers=headers).status_code == 403
+
+    def test_nobody_is_refused(self, client, db_session):
+        assert client.get(ROUTE).status_code == 401
+        assert client.get(ROUTE, headers={"X-API-Key": "tl_not-a-key"}).status_code == 401
+
+    def test_the_number_of_weeks_and_the_first_day_can_be_asked_for(self, client, db_session):
+        admin = _user(db_session, "admin@example.com", role=ROLE_ADMIN)
+        headers = _token(admin)
+
+        one = client.get(ROUTE, headers=headers, params={"weeks": 1})
+        from_a_day = client.get(ROUTE, headers=headers, params={"weeks": 26, "start": "2026-01-03"})
+
+        assert len(one.json()["weeks"]) == 1
+        assert [week["start"] for week in from_a_day.json()["weeks"]][:2] == ["2026-01-03", "2026-01-10"]
+        assert len(from_a_day.json()["weeks"]) == 26
+
+    @pytest.mark.parametrize("params", [{"weeks": 0}, {"weeks": 27}, {"weeks": "many"}, {"start": "last-week"}])
+    def test_an_answer_that_makes_no_sense_is_not_asked_for(self, client, db_session, params):
+        admin = _user(db_session, "admin@example.com", role=ROLE_ADMIN)
+
+        assert client.get(ROUTE, headers=_token(admin), params=params).status_code == 422
+
+    def test_calls_made_through_the_api_are_in_the_review(self, client, db_session):
+        admin = _user(db_session, "admin@example.com", role=ROLE_ADMIN)
+        agent_headers, _ = _key(db_session, admin)
+        project = _project(db_session, admin)
+        params = {"project_id": str(project.id)}
+
+        captured = client.post(
+            f"{API}/evidence/capture",
+            headers=agent_headers,
+            json={
+                "project_id": str(project.id),
+                "session_key": "copper",
+                "entries": [
+                    {"claim": "Copper prices rose in March", "source_url": "https://example.com/a", "disposition": "supporting"},
+                ],
+            },
+        )
+        assert captured.status_code == 201, captured.text
+        assert client.get(f"{API}/evidence/search", headers=agent_headers, params={**params, "q": "copper"}).status_code == 200
+        assert client.get(f"{API}/evidence/search", headers=agent_headers, params={**params, "q": "zinc"}).status_code == 200
+        assert client.get(f"{API}/evidence", headers=agent_headers, params=params).status_code == 200
+        # The web app's own calls are not an agent's.
+        assert client.get(f"{API}/evidence", headers=_token(admin), params=params).status_code == 200
+
+        week = client.get(ROUTE, headers=_token(admin), params={"weeks": 1}).json()["weeks"][0]
+
+        assert week["agents"]["calls"] == 4
+        assert {kind: count for kind, count in week["agents"]["by_kind"].items() if count} == {
+            "evidence_capture": 1, "ledger_search": 2, "ledger_list": 1,
+        }
+        assert week["agents"]["by_client"] == [
+            {"client": PACKAGE, "calls": 4, "by_kind": {"evidence_capture": 1, "ledger_list": 1, "ledger_search": 2}},
+        ]
+        assert week["research_starts"] == {"mission_submits": 0, "evidence_sessions": 1, "total": 1}
+        assert week["ledger_recall_per_research_start"] == {
+            "ledger_searches_with_results": 1, "research_starts": 1, "per_research_start": 1.0,
+        }
+        # The searches came after the session began, so they did not precede it.
+        assert week["recall_before_research"] == {"starts": 1, "preceded_by_recall": 0, "share": 0.0}
+
+    def test_the_review_given_to_a_key_is_itself_counted_as_a_call(self, client, db_session):
+        admin = _user(db_session, "admin@example.com", role=ROLE_ADMIN)
+        headers, _ = _key(db_session, admin)
+
+        assert client.get(ROUTE, headers=headers, params={"weeks": 1}).status_code == 200
+        week = client.get(ROUTE, headers=headers, params={"weeks": 1}).json()["weeks"][0]
+
+        assert week["agents"]["by_kind"][OTHER] == 1
+
+    def test_the_totals_the_observability_page_polls_are_as_they_were(self):
+        """The review is an answer of its own, so the page's 30-second poll carries none of it."""
+        from app.schemas.admin_stats import AdminStatsResponse
+
+        assert not {"weeks", "usage_review", "agents", "rows"} & set(AdminStatsResponse.model_fields)

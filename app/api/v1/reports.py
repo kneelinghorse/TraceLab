@@ -9,6 +9,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session
 
+from app.core import access_events
 from app.core.attribution import Writer
 from app.core.authorization import (
     accessible_filter,
@@ -231,6 +232,7 @@ def get_report(
             detail="Report not found.",
         )
     authorize_or_403(current_user, "read", report, db)
+    access_events.note(project_id=report.project_id)
     return _build_report_detail(report, db, current_user)
 
 

@@ -1,0 +1,271 @@
+"""Migration 061_access_events and the usage review, against a real PostgreSQL.
+
+The unit suite runs on SQLite. What is proved here is what SQLite cannot show: that the
+migration alone makes the table the model declares, that a count holds no foreign key, and
+that the review's grouped queries run on PostgreSQL and give the same numbers.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import create_engine, inspect
+from sqlalchemy.orm import sessionmaker
+
+from alembic import command
+
+pytestmark = pytest.mark.integration
+
+REV_060 = "060_row_writers"
+PACKAGE = "tracelab-mcp/2.2.2 (darwin)"
+_HASH = "placeholder-not-a-real-hash"
+
+# A Wednesday. Its week runs from Monday 2027-01-04 to Monday 2027-01-11.
+NOW = datetime(2027, 1, 6, 15, 30)
+MIDWEEK = datetime(2027, 1, 5, 12, 0)
+
+EXPECTED_COLUMNS = {
+    "id": ("UUID", False),
+    "occurred_at": ("TIMESTAMP", False),
+    "kind": ("VARCHAR(32)", False),
+    "handler": ("VARCHAR(100)", True),
+    "method": ("VARCHAR(8)", False),
+    "status_code": ("INTEGER", False),
+    "duration_ms": ("INTEGER", True),
+    "signed_in_by": ("VARCHAR(16)", True),
+    "key_id": ("UUID", True),
+    "user_id": ("UUID", True),
+    "role": ("VARCHAR(16)", True),
+    "client": ("VARCHAR(200)", True),
+    "tool_call": ("VARCHAR(64)", True),
+    "project_id": ("UUID", True),
+    "mission_id": ("UUID", True),
+    "result_count": ("INTEGER", True),
+    "purpose": ("VARCHAR(32)", True),
+    "query_length": ("INTEGER", True),
+    "query_text": ("TEXT", True),
+}
+
+
+@pytest.fixture
+def migrated(alembic_cfg, migration_db_url):
+    engine = create_engine(migration_db_url)
+    try:
+        command.upgrade(alembic_cfg, "head")
+        yield engine
+    finally:
+        engine.dispose()
+
+
+class TestTheMigration:
+    def test_upgrade_makes_the_table_and_downgrade_removes_it(self, alembic_cfg, migration_db_url):
+        engine = create_engine(migration_db_url)
+        try:
+            command.upgrade(alembic_cfg, "head")
+            columns = {column["name"]: column for column in inspect(engine).get_columns("access_events")}
+            assert {
+                name: (str(column["type"]), column["nullable"]) for name, column in columns.items()
+            } == EXPECTED_COLUMNS
+            assert inspect(engine).get_pk_constraint("access_events")["constrained_columns"] == ["id"]
+            assert inspect(engine).get_foreign_keys("access_events") == []
+            assert {
+                index["name"]: index["column_names"] for index in inspect(engine).get_indexes("access_events")
+            } == {"ix_access_events_occurred_at": ["occurred_at"]}
+
+            command.downgrade(alembic_cfg, REV_060)
+            assert "access_events" not in inspect(engine).get_table_names()
+            # The tables the step before it made are untouched.
+            assert "writer_kind" in {column["name"] for column in inspect(engine).get_columns("missions")}
+
+            command.upgrade(alembic_cfg, "head")
+            assert "access_events" in inspect(engine).get_table_names()
+        finally:
+            engine.dispose()
+
+    def test_the_table_is_the_one_the_model_declares(self, migrated):
+        from app.models.access_event import AccessEvent
+
+        declared = {
+            column.name: (str(column.type.compile(dialect=migrated.dialect)), column.nullable)
+            for column in AccessEvent.__table__.columns
+        }
+        made = {
+            column["name"]: (str(column["type"]), column["nullable"])
+            for column in inspect(migrated).get_columns("access_events")
+        }
+        normalise = lambda kind: kind.replace("TIMESTAMP WITHOUT TIME ZONE", "TIMESTAMP")  # noqa: E731
+        assert {name: (normalise(kind), nullable) for name, (kind, nullable) in declared.items()} == made
+        assert list(made) == list(declared), "the columns are in the model's order"
+
+
+def _values(kind: str, at: datetime, **extra) -> dict:
+    values = {
+        "occurred_at": at,
+        "kind": kind,
+        "method": "GET",
+        "status_code": 200,
+        "signed_in_by": "key",
+        "role": "member",
+        "client": PACKAGE,
+    }
+    values.update(extra)
+    return values
+
+
+class TestCountsOnPostgresql:
+    def test_a_count_is_written_as_the_middleware_writes_it(self, migrated, monkeypatch):
+        from app.core import access_events
+        from app.models.access_event import AccessEvent
+
+        monkeypatch.setattr(access_events, "SessionLocal", sessionmaker(bind=migrated))
+        key_id, user_id, project_id, mission_id = uuid4(), uuid4(), uuid4(), uuid4()
+
+        access_events._write(
+            _values(
+                "ledger_search", MIDWEEK, handler="evidence.search_evidence", key_id=key_id, user_id=user_id,
+                project_id=project_id, mission_id=mission_id, tool_call=str(uuid4()), result_count=3,
+                purpose="benchmark", query_length=13, query_text=None,
+            )
+        )
+
+        with sessionmaker(bind=migrated)() as db:
+            row = db.query(AccessEvent).one()
+            # Ids that name no row anywhere: the count holds no foreign key.
+            assert (row.key_id, row.user_id, row.project_id, row.mission_id) == (key_id, user_id, project_id, mission_id)
+            assert (row.kind, row.result_count, row.purpose, row.query_length, row.query_text) == (
+                "ledger_search", 3, "benchmark", 13, None,
+            )
+
+    def test_rows_past_their_180_days_are_removed(self, migrated):
+        from app.core.access_events import prune
+        from app.models.access_event import AccessEvent
+
+        with sessionmaker(bind=migrated)() as db:
+            now = datetime.utcnow()
+            db.add_all(
+                AccessEvent(**_values("other", now - age))
+                for age in (timedelta(days=181), timedelta(days=400), timedelta(days=179), timedelta(minutes=1))
+            )
+            db.commit()
+
+            assert prune(db) == 2
+            assert db.query(AccessEvent).count() == 2
+
+    def test_the_review_gives_the_same_numbers_as_on_sqlite(self, migrated):
+        from app.models.access_event import AccessEvent
+        from app.models.evidence_ledger import LedgerEntry, LedgerSource
+        from app.models.project import Project
+        from app.models.usage_record import UsageRecord
+        from app.models.user import User
+        from app.models.workspace import Workspace
+        from app.services.usage_review import usage_review
+
+        with sessionmaker(bind=migrated)() as db:
+            owner = User(email="owner@example.com", display_name="owner", password_hash=_HASH, role="member")
+            db.add(owner)
+            db.flush()
+            space = Workspace(name="Review space")
+            db.add(space)
+            db.flush()
+            project = Project(name="Review project", workspace_id=space.id, owner_id=owner.id)
+            db.add(project)
+            db.flush()
+
+            agent_key, other_key, worker_key = uuid4(), uuid4(), uuid4()
+            waited = uuid4()
+
+            def event(kind: str, at: datetime, key=agent_key, **extra) -> None:
+                db.add(AccessEvent(**_values(kind, at, key_id=key, user_id=owner.id, **extra)))
+
+            # An agent looks, then starts: a search that found something, then a submitted mission.
+            event("ledger_search", MIDWEEK - timedelta(minutes=30), project_id=project.id, result_count=4)
+            event("mission_submit", MIDWEEK, project_id=project.id)
+            # Another key starts without looking.
+            event("mission_create_submit", MIDWEEK, key=other_key, project_id=project.id, status_code=201)
+            # Searches that count for nothing: found nothing, failed, a benchmark's.
+            event("ledger_search", MIDWEEK, project_id=project.id, result_count=0)
+            event("ledger_search", MIDWEEK, project_id=project.id, result_count=2, status_code=500)
+            event("ledger_search", MIDWEEK, project_id=project.id, result_count=2, purpose="benchmark")
+            # One mission waited on: one tool call of three requests, and one request that named none.
+            for _ in range(3):
+                event("mission_status", MIDWEEK, mission_id=waited, tool_call="call-a")
+            event("mission_status", MIDWEEK, mission_id=waited)
+            # The worker, and a refused call with nobody on it.
+            event("other", MIDWEEK, key=worker_key, role="service", client="python-httpx/0.28.1")
+            db.add(
+                AccessEvent(
+                    occurred_at=MIDWEEK, kind="other", method="GET", status_code=401, client=PACKAGE,
+                )
+            )
+            # Last week's call is not in this week.
+            event("ask", MIDWEEK - timedelta(days=7), project_id=project.id)
+
+            # An evidence session the agent began this week, and one that began last week.
+            # The new one begins two hours after the agent's last search, so nothing precedes it.
+            for session_key, at in (
+                ("new-session", MIDWEEK + timedelta(hours=2)),
+                ("new-session", MIDWEEK + timedelta(hours=2, minutes=30)),
+                ("old-session", MIDWEEK - timedelta(days=7)),
+                ("old-session", MIDWEEK + timedelta(hours=3)),
+            ):
+                source = LedgerSource(
+                    project_id=project.id, source_url=f"https://example.com/{uuid4().hex}",
+                    source_url_hash=uuid4().hex + uuid4().hex, first_seen_at=at, last_seen_at=at, sighting_count=1,
+                )
+                db.add(source)
+                db.flush()
+                db.add(
+                    LedgerEntry(
+                        project_id=project.id, session_key=session_key, claim="A claim",
+                        source_url=source.source_url, source_id=source.id, disposition="supporting",
+                        created_at=at, updated_at=at, writer_kind="key", writer_key_id=agent_key,
+                        writer_client=PACKAGE, owner_id=owner.id,
+                    )
+                )
+            for tokens in (1_000, None, 250):
+                db.add(
+                    UsageRecord(
+                        kind="search_ask", status="completed", attribution="user", total_tokens=tokens,
+                        recorded_at=MIDWEEK, updated_at=MIDWEEK,
+                    )
+                )
+            db.commit()
+
+            review = usage_review(db, weeks=2, now=NOW).model_dump(mode="json")
+
+        last_week, week = review["weeks"]
+        assert (last_week["start"], week["start"], week["complete"]) == ("2026-12-28", "2027-01-04", False)
+        assert last_week["agents"]["calls"] == 1
+        assert last_week["research_starts"] == {"mission_submits": 0, "evidence_sessions": 1, "total": 1}
+
+        assert (week["agents"]["calls"], week["agents"]["succeeded"]) == (10, 8)
+        assert {kind: count for kind, count in week["agents"]["by_kind"].items() if count} == {
+            "mission_status": 4, "mission_create_submit": 1, "mission_submit": 1, "ledger_search": 3, "other": 1,
+        }
+        assert week["agents"]["by_client"] == [
+            {
+                "client": PACKAGE,
+                "calls": 10,
+                "by_kind": {
+                    "ledger_search": 3, "mission_create_submit": 1, "mission_status": 4, "mission_submit": 1, "other": 1,
+                },
+            },
+        ]
+        assert week["service_account"]["calls"] == 1
+        assert week["benchmark"]["by_kind"]["ledger_search"] == 1
+        assert {row["row"]: row["calls"] for row in week["rows"]} == {
+            "waiting": 4, "writing": 1, "reading_documents_and_reports": 0, "reading_the_ledger": 3,
+            "searching_and_asking": 3, "everything_else": 2, "little_used": 0,
+        }
+        assert week["mission_waits"] == {
+            "missions": 1, "status_requests": 4, "tool_calls": 2, "tool_calls_per_mission": 2.0,
+        }
+        assert week["tokens"] == [{"kind": "search_ask", "records": 3, "total_tokens": 1_250}]
+        assert week["research_starts"] == {"mission_submits": 2, "evidence_sessions": 1, "total": 3}
+        assert week["recall_before_research"] == {"starts": 3, "preceded_by_recall": 1, "share": round(1 / 3, 4)}
+        assert week["ledger_recall_per_research_start"] == {
+            "ledger_searches_with_results": 1, "research_starts": 3, "per_research_start": round(1 / 3, 4),
+        }
+        assert review["counted_since"] == (MIDWEEK - timedelta(days=7)).isoformat()

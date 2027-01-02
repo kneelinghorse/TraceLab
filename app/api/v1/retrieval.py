@@ -3,6 +3,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
+from app.core import access_events
 from app.core.authorization import accessible_project_ids
 from app.core.database import get_db
 from app.core.security import AuthenticatedUser, require_authenticated_user
@@ -43,4 +44,5 @@ async def search_chunks(
         allowed_project_ids=allowed_project_ids,
     )
     chunk_models = [RetrievedChunk.model_validate(result) for result in results]
+    access_events.note(project_id=payload.project_id, results=len(chunk_models), query=payload.query)
     return RetrievalResponse(results=chunk_models)
